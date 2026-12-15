@@ -131,6 +131,10 @@ export function Evolution({
           (!plan.context || r.title === plan.context) &&
           (!plan.mode || r.mode === plan.mode) &&
           (!plan.lane || r.lane === plan.lane) &&
+          (!("role" in plan) || (r.role ?? null) === (plan.role ?? null)) &&
+          (plan.short == null ||
+            (r.minutes != null && r.minutes < 25 === plan.short)) &&
+          r.complete !== false &&
           r.metrics[plan.key] != null &&
           (r.metrics.Rounds ?? 8) >= 8,
       )
@@ -230,7 +234,7 @@ export function Evolution({
         {plan
           ? "Сравнение с базой упражнения. Причинная связь не установлена."
           : "Сравнение с предыдущим интервалом той же длины."}{" "}
-        {game === "cs2" ? "Для CS2 учитывается дата импорта." : ""}
+        {game === "cs2" ? "Матчи без даты игры исключены из сравнения." : ""}
       </small>
       {left.length && right.length ? (
         <>

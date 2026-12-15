@@ -246,6 +246,20 @@ def scan(s, link, setup):
             raise HTTPException(409, "Подключи коды повторно")
     else:
         raise HTTPException(400, "Сначала подключи коды")
+    from .tasks import enqueue
+
+    def remember(code):
+        enqueue(
+            s,
+            link.user,
+            "cs2",
+            "replay",
+            digest(code),
+            dict(code=box.encrypt(code.encode()).decode()),
+        )
+
+    if setup:
+        remember(known)
     seen = list(link.history or [])
     added = 0
     for _ in range(5):
@@ -256,6 +270,7 @@ def scan(s, link, setup):
         if ref in seen or code == known:
             break
         known = code
+        remember(code)
         seen.append(ref)
         added += 1
         time.sleep(0.25)

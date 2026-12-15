@@ -3,11 +3,14 @@ import { Upload, ArrowUpRight } from "lucide-react";
 import { api, call, send, type State, type Game } from "./api";
 type Props = { game: Game; s: State; reload: () => Promise<void> };
 export function Import({ game, s, reload }: Props) {
+  const [played, setPlayed] = useState(""),
+    [report, setReport] = useState("");
   const [msg, M] = useState(""),
     [busy, B] = useState(false),
     [job, J] = useState(""),
     [players, P] = useState<Record<string, string>>({});
   async function run(task: () => Promise<void>) {
+    setReport("");
     B(true);
     M("Запрос отправлен…");
     try {
@@ -21,7 +24,9 @@ export function Import({ game, s, reload }: Props) {
   function upload(file?: File) {
     if (!file || busy) return;
     if (s.cli_only && !file.name.toLowerCase().endsWith(".json")) {
-      M("На этом сервере доступен только JSON из ITER Connect или CLI.");
+      M(
+        "На сервере выключен разбор DEM. Можно восстановить резервную копию JSON.",
+      );
       return;
     }
     run(async () => {
@@ -38,7 +43,7 @@ export function Import({ game, s, reload }: Props) {
         }
         if (data.status === "failed")
           throw Error(
-            "Не удалось разобрать запись. Проверь файл CS2 или используй CLI.",
+            "Не удалось разобрать запись. Проверь файл CS2 или выбери другую запись.",
           );
         await new Promise((resolve) => setTimeout(resolve, 2000));
       }
@@ -48,6 +53,7 @@ export function Import({ game, s, reload }: Props) {
   async function finish(path: string) {
     const result = await api(path, {});
     await reload();
+    setReport(result.mid || "");
     M("Готово. Матчей в профиле — " + result.count);
     P({});
   }
@@ -89,7 +95,7 @@ export function Import({ game, s, reload }: Props) {
             <b>Перетащи реплей или выбери файл</b>
             <span>
               {s.cli_only
-                ? "Только JSON из ITER Connect или CLI до 4 МБ"
+                ? "Разбор DEM выключен · резервный JSON до 4 МБ"
                 : ".dem, .dem.gz, .dem.bz2 до 512 МБ или JSON до 4 МБ"}
             </span>
             <input
@@ -104,8 +110,8 @@ export function Import({ game, s, reload }: Props) {
           </label>
           <a href="#/app/cs2/connections">Настроить поиск матчей Steam ↗</a>
           <p>
-            Первый выбор закрепляет Steam ID за профилем. Добавляй матчи по
-            порядку от старых к новым.
+            Первый выбор закрепляет Steam ID за профилем. Дату игры можно
+            уточнить в отчёте.
           </p>
         </>
       ) : (
@@ -137,12 +143,40 @@ export function Import({ game, s, reload }: Props) {
         </form>
       )}
       <p role="status">{msg}</p>
+      {report && (
+        <a href={"#/app/" + game + "/match/" + report} className="btn hot">
+          Открыть разбор ↗
+        </a>
+      )}
+      {!!Object.keys(players).length && (
+        <label>
+          Время начала матча · необязательно
+          <input
+            type="datetime-local"
+            value={played}
+            onChange={(e) => setPlayed(e.target.value)}
+          />
+          Без даты матч не попадёт в динамику и тренировки.
+        </label>
+      )}
       {Object.entries(players).map(([uid, name]) => (
         <button
           key={uid}
           className="row"
           disabled={busy || (!!s.account && s.account.uid !== uid)}
-          onClick={() => run(() => finish("jobs/" + job + "?uid=" + uid))}
+          onClick={() =>
+            run(() =>
+              finish(
+                "jobs/" +
+                  job +
+                  "?uid=" +
+                  uid +
+                  (played
+                    ? "&played_at=" + Math.floor(Date.parse(played) / 1000)
+                    : ""),
+              ),
+            )
+          }
         >
           {name} · {uid}
           <ArrowUpRight />
@@ -257,7 +291,8 @@ export function Coach({ s, game, reload, mid }: Props & { mid?: string }) {
       {reply && reply !== s.chat.at(-1)?.answer && <p role="status">{reply}</p>}
       {[...s.chat].reverse().map((c, i) => (
         <div className="message" key={i}>
-          <b>{c.q}</b>
+          <b>{c.q}</b>{" "}
+          <small>{c.mode === "ai" ? "ИИ" : c.mode ? "По правилам" : ""}</small>
           <p>{c.answer}</p>
           {c.mid && (
             <a href={"#/app/" + game + "/match/" + c.mid}>

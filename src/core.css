@@ -1,0 +1,359 @@
+.workspace .match-heading {
+  display: flex;
+  align-items: center;
+  gap: 3vw;
+  text-transform: capitalize;
+  margin: 26px 0 15px;
+  font-size: clamp(38px, 4.5vw, 84px);
+}
+.match-heading span {
+  padding-left: 3vw;
+  border-left: 1px solid #bbb6af;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.match-meta,
+.coach-actions,
+.review .kicker,
+.sync-status summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.match-meta {
+  color: #5c5752;
+  font-size: 15px;
+  margin-bottom: 16px;
+}
+.match-meta span + span {
+  border-left: 1px solid #bbb;
+  padding-left: 12px;
+}
+.match-meta select,
+.proof select {
+  padding: 7px 10px;
+}
+.scoreline {
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  padding: 20px 0;
+}
+.scoreline > div {
+  padding-left: 2.6vw;
+  border-left: 1px solid #bbb6af;
+  font-weight: 600;
+}
+.scoreline > div:first-child {
+  padding-left: 0;
+  border: none;
+}
+.scoreline b,
+.proof-stat b {
+  display: block;
+  font: 800 clamp(23px, 3vw, 60px)/1.2 var(--title);
+  letter-spacing: -0.06em;
+}
+.review {
+  background: #10100f;
+  color: var(--paper);
+  border-radius: 16px;
+  padding: clamp(19px, 2.1vw, 38px);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px 3vw;
+  margin: 4px 0 26px;
+}
+.review > div {
+  min-width: 0;
+}
+.review .kicker {
+  text-transform: uppercase;
+  font-weight: 650;
+  font-size: 14px;
+}
+.kicker svg,
+.review small + .coach-actions a:not(.btn) {
+  color: #ff752f;
+}
+.review h3 {
+  margin: 12px 0;
+  font-size: clamp(30px, 3.2vw, 64px);
+  line-height: 1.04;
+}
+.review p {
+  font-size: clamp(16px, 1.15vw, 20px);
+  line-height: 1.38;
+  margin: 10px 0;
+}
+.review small {
+  color: #c3bfb9;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.review summary {
+  padding: 0;
+  font:
+    600 16px "Golos Text Variable",
+    sans-serif;
+  letter-spacing: normal;
+}
+.review details {
+  grid-column: 1/-1;
+  border-top: 1px solid #393937;
+  padding-top: 14px;
+}
+.coach-actions {
+  margin-top: 20px;
+  gap: 18px;
+  font-weight: 600;
+}
+.coach-actions .btn {
+  border-radius: 10px;
+  height: auto;
+  padding: 14px 20px;
+}
+.proof {
+  border-left: 1px solid #686863;
+  padding-left: 3vw;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.proof > div:first-child,
+.proof-stat {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.proof select {
+  background: #181818;
+  font-weight: 700;
+}
+.proof-bars {
+  display: flex;
+  gap: 5%;
+  align-items: end;
+  flex: 1;
+  min-height: 110px;
+  max-height: 210px;
+  height: 160px;
+  border-bottom: 1px solid #716e67;
+  background: repeating-linear-gradient(
+    0deg,
+    #333 0px 1px,
+    transparent 1px 25%
+  );
+  margin-top: 16px;
+}
+.proof-bars > * {
+  background: #fbf6ef;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  transition: opacity 0.2s;
+}
+.proof-bars:not(.plot) > :last-child,
+.plot .win {
+  background: var(--hot);
+}
+.proof-bars > *:hover {
+  opacity: 0.65;
+}
+.proof-bars span {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 13px;
+  font-weight: 600;
+}
+.plot {
+  gap: 1%;
+  overflow: auto;
+  align-items: end;
+}
+.plot > * {
+  min-width: 24px;
+}
+.plot span {
+  font-size: 12px;
+}
+.proof-stat {
+  margin: 18px 0 10px;
+}
+.proof-stat span {
+  flex: 1;
+}
+.proof-stat span + span {
+  border-left: 1px solid #777;
+  padding-left: 24px;
+}
+.solo {
+  font-weight: 800;
+  font-size: clamp(56px, 6vw, 120px);
+  color: var(--hot);
+  letter-spacing: -0.07em;
+}
+.ribbon {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  overflow: auto;
+  padding-bottom: 14px;
+}
+.ribbon button {
+  flex: 1;
+  white-space: nowrap;
+  background: #eae5dd;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-weight: 600;
+}
+.ribbon .win {
+  background: #ffbc83;
+}
+.ribbon button:hover,
+.ribbon button:focus-visible {
+  background: var(--hot);
+  color: white;
+}
+.match-detail {
+  max-width: none;
+}
+.match-detail .metrics {
+  width: 100%;
+}
+.match-detail .row:focus {
+  outline: 2px solid var(--hot);
+  background: #ffead8;
+}
+.sync-status {
+  margin: 12px 0;
+}
+.sync-status div {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.sync-status button,
+.sync-status a {
+  text-decoration: underline;
+}
+@media (max-width: 1050px) {
+  .review {
+    grid-template-columns: 1fr;
+  }
+  .proof {
+    border: none;
+    border-top: 1px solid #52524d;
+    padding: 18px 0 0;
+  }
+  .proof-bars {
+    flex: auto;
+  }
+  .scoreline {
+    font-size: 14px;
+  }
+}
+@media (max-width: 650px) {
+  .scoreline {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px 0;
+    padding: 16px 0;
+  }
+  .scoreline > div:nth-child(4) {
+    padding: 0;
+    border: none;
+  }
+  .proof-bars {
+    height: 122px;
+  }
+  .proof-bars span {
+    font-size: 11px;
+  }
+  .review h3 {
+    font-size: 31px;
+  }
+  .match-meta {
+    font-size: 13px;
+    gap: 8px;
+  }
+  .coach-actions .btn {
+    width: 100%;
+  }
+  .proof-stat {
+    font-size: 14px;
+  }
+  .review small {
+    font-size: 13px;
+  }
+  .proof-bars:not(.plot) {
+    gap: 2%;
+  }
+}
+.proof-bars span {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  font-variant-numeric: tabular-nums;
+}
+.proof-bars {
+  min-height: 145px;
+}
+.plot > * {
+  min-width: 24px;
+}
+.review small {
+  font-family: inherit;
+}
+.date-edit summary {
+  font:
+    600 16px "Golos Text Variable",
+    sans-serif;
+  letter-spacing: -0.02em;
+  color: #a93c0a;
+  padding: 10px 0;
+}
+.date-edit form {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.date-edit input {
+  max-width: 275px;
+  margin: 0;
+}
+.practice {
+  background: var(--ink);
+  color: var(--paper);
+  padding: clamp(20px, 3vw, 48px);
+  border-radius: 16px;
+  max-width: 920px;
+}
+.practice select {
+  background: #1b1b19;
+}
+.practice h3 {
+  color: #ff752f;
+}
+.practice a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.aim {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: 100%;
+  gap: 6px;
+}
+.aim b {
+  display: block;
+  font: 800 clamp(21px, 3vw, 48px) var(--title);
+  letter-spacing: -0.05em;
+}
+.aim span:nth-child(2) b {
+  color: var(--hot);
+}

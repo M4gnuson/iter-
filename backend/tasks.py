@@ -1,0 +1,314 @@
+"""One bounded worker per deployment. Durable jobs with expiring claims."""
+
+from contextlib import asynccontextmanager
+import os, secrets, time, tempfile, threading
+from pathlib import Path
+from fastapi import HTTPException
+from sqlalchemy import or_
+from .db import Session, Task, Steam, User, Match, Account
+from . import coordinator, steam, remote, jobs
+from .timeline import clock_fields
+
+ACTIVE = ("queued", "retry", "lookup", "download", "parse", "sync", "details", "review")
+FINAL = ("ready", "failed", "unavailable")
+wake = threading.Event()
+stop = threading.Event()
+
+
+def now():
+    return int(time.time())
+
+
+def enqueue(s, user, game, kind, ref, data):
+    if not s.query(Task).filter_by(user=user, game=game, kind=kind, ref=ref).first():
+        s.add(
+            Task(user=user, game=game, kind=kind, ref=ref, data=data, status="queued")
+        )
+        wake.set()
+
+
+def refresh(s, u):
+    link = s.query(Steam).filter_by(user=u.id).first()
+    if not link:
+        return
+    for g in ("cs2", "dota"):
+        a = s.query(Account).filter_by(user=u.id, game=g).first()
+        if (a and a.data.get("paused")) or (g == "cs2" and not link.codes):
+            continue
+        synced = link.checked if g == "cs2" else a and a.data.get("synced")
+        if synced and now() - synced < 120:
+            continue
+        prev = s.query(Task).filter_by(user=u.id, game=g, kind="sync").first()
+        if prev:
+            if prev.status in FINAL and prev.due <= now() - 120:
+                prev.status = "queued"
+                prev.attempts = 0
+                prev.data = {}
+                prev.due = now()
+        else:
+            enqueue(s, u.id, g, "sync", "latest", {})
+    s.commit()
+    wake.set()
+
+
+def claim():
+    with Session.begin() as s:
+        ready = (Task.status.in_(ACTIVE), Task.due <= now())
+        row = s.query(Task).filter(*ready).order_by(Task.due, Task.id).first()
+        if not row:
+            return None
+        lease = secrets.token_hex(16)
+        if (
+            s.query(Task)
+            .filter(Task.id == row.id, *ready)
+            .update(
+                dict(
+                    lease=lease,
+                    due=now() + 420,
+                    attempts=row.attempts + 1,
+                    status="lookup" if row.kind == "replay" else row.kind,
+                ),
+                synchronize_session=False,
+            )
+        ):
+            return row.id, lease
+
+
+class Revoked(Exception):
+    pass
+
+
+def owned(s, job):
+    row = s.query(Task).filter_by(id=job[0], lease=job[1]).with_for_update().first()
+    if not row:
+        raise Revoked()
+    return row
+
+
+def mark(job, status, **data):
+    with Session.begin() as s:
+        t = owned(s, job)
+        t.status = status
+        t.data = {**t.data, **data}
+        if status in FINAL or status in ("retry", "queued"):
+            t.lease = None
+            t.due = now() + (
+                30 * 2 ** min(3, t.attempts - 1) if status == "retry" else 0
+            )
+
+
+def replay(job, uid, secret):
+    meta = coordinator.lookup(steam.cipher().decrypt(secret.encode()).decode(), uid)
+    mark(job, "download")
+    with tempfile.TemporaryDirectory(prefix="iter-") as root:
+        path = coordinator.download(meta["url"], Path(root))
+        mark(job, "parse")
+        data = jobs.pool.submit(jobs.parse_file, path).result(timeout=185)
+    if uid not in data["players"]:
+        raise coordinator.Unavailable("Игрок не найден в записи")
+    from .main import bind, query, save, update
+
+    with Session() as s:
+        t = owned(s, job)
+        u = s.get(User, t.user)
+        if (
+            not s.query(Steam)
+            .filter_by(user=t.user, id=uid)
+            .filter(Steam.codes.is_not(None))
+            .first()
+        ):
+            raise Revoked()
+        p = data["players"][uid]
+        bind(s, u, "cs2", uid, p["name"])
+        row = dict(
+            **p,
+            id=data["id"],
+            title=data["map"],
+            mode="CS2",
+            steam_match=meta["id"],
+            **clock_fields("gc", meta["played"]),
+        )
+        old = query(s, Match, u, "cs2").filter_by(key=data["id"]).first()
+        if old:
+            old.data = dict(row, imported_at=old.data.get("imported_at", old.created))
+        else:
+            save(s, u, "cs2", row)
+        t.status = "ready"
+        t.data = {"mid": data["id"]}
+        t.lease = None
+        t.due = now()
+        update(s, u, "cs2")
+
+
+def work(job):
+    from .main import update, query, bind, save
+
+    with Session() as s:
+        t = owned(s, job)
+        if t.kind == "review":
+            s.commit()
+            evaluate(job)
+            return
+        link = s.query(Steam).filter_by(user=t.user).one()
+        uid = link.id
+        user, kind, game, data = t.user, t.kind, t.game, t.data
+        s.commit()
+        if kind == "sync" and game == "cs2":
+            result = steam.scan(s, link, None)
+            mark(job, "ready", **result)
+            return
+    if kind == "replay":
+        replay(job, uid, data["code"])
+        return
+    account = steam.account(uid)
+    if kind == "details":
+        detail = remote.detailed(account, data)
+        with Session() as s:
+            t = owned(s, job)
+            u = s.get(User, user)
+            m = (
+                query(s, Match, u, "dota")
+                .filter_by(key=data["id"])
+                .with_for_update()
+                .one()
+            )
+            m.data = dict(m.data, **detail, detailed=True, analyzed_at=now())
+            t.status = "ready"
+            t.data = dict(mid=data["id"])
+            t.lease = None
+            t.due = now()
+            update(s, u, "dota")
+        return
+    offset = data.get("offset", 0)
+    name, rows = remote.page(account, offset)
+    with Session() as s:
+        t = owned(s, job)
+        u = s.get(User, user)
+        if not s.query(Steam).filter_by(user=user, id=uid).first():
+            raise Revoked()
+        old = set(
+            x.key
+            for x in query(s, Match, u, "dota").filter(
+                Match.key.in_([r["id"] for r in rows])
+            )
+        )
+        first_import = not query(s, Match, u, "dota").first()
+        bind(s, u, "dota", account, name)
+        for r in rows:
+            save(s, u, "dota", r)
+        for r in rows[:3]:
+            if r["id"] not in old:
+                detail_task(s, user, r)
+        more = not first_import and not old and len(rows) == 20 and offset < 480
+        t.data = dict(
+            added=data.get("added", 0) + len(rows) - len(old), offset=offset + 20
+        )
+        t.status = "queued" if more else "ready"
+        t.lease = None
+        t.due = now()
+        t.attempts = 0
+        update(s, u, "dota")
+
+
+def detail_task(s, user, r):
+    enqueue(s, user, "dota", "details", r["id"], dict(id=r["id"], title=r["title"]))
+
+
+def tick():
+    job = claim()
+    if not job:
+        return False
+    try:
+        try:
+            work(job)
+        except coordinator.Unavailable as exc:
+            mark(job, "unavailable", error=str(exc))
+        except Revoked:
+            pass
+        except Exception as exc:
+            with Session() as s:
+                t = owned(s, job)
+                final = (
+                    t.attempts >= 3
+                    or isinstance(exc, HTTPException)
+                    and exc.status_code in (400, 403, 404, 409)
+                )
+                reason = (
+                    exc.detail
+                    if isinstance(exc, HTTPException)
+                    else "Не удалось получить или обработать данные"
+                )
+            mark(job, "failed" if final else "retry", error=reason)
+    except Revoked:
+        pass
+    return True
+
+
+def run():
+    while not stop.is_set():
+        try:
+            if tick():
+                stop.wait(1)
+                continue
+        except Exception:
+            # Lost DB connections release leases automatically after timeout.
+            stop.wait(5)
+        wake.wait(4)
+        wake.clear()
+
+
+@asynccontextmanager
+async def lifespan(app):
+    stop.clear()
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        wake.set()
+
+
+def review_task(s, user, g, report, retry=False):
+    from .coach import signature
+
+    ref = signature(report)
+    job = s.query(Task).filter_by(user=user, game=g, kind="review", ref=ref).first()
+    if not job:
+        job = Task(
+            user=user,
+            game=g,
+            kind="review",
+            ref=ref,
+            data={"mid": report["mid"]},
+            status="queued",
+        )
+        s.add(job)
+    elif retry and job.status == "failed" and job.due < now() - 15:
+        job.status = "queued"
+        job.attempts = 0
+        job.due = now()
+        job.data = {"mid": report["mid"]}
+    wake.set()
+    return job
+
+
+def evaluate(job):
+    from . import coach
+    from .main import prepare
+    import asyncio
+
+    with Session() as s:
+        task = owned(s, job)
+        g = task.game
+        report = prepare(s, s.get(User, task.user), g, task.data["mid"])
+        if coach.signature(report) != task.ref or not remote.enabled():
+            s.delete(task)
+            s.commit()
+            return
+    try:
+        result = asyncio.run(coach.generate(report, g))
+    except coach.ProviderError as e:
+        mark(job, "failed", error=str(e))
+        return
+    mark(job, "ready", review=result)

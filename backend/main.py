@@ -1,5 +1,5 @@
 from functools import lru_cache
-import json
+import json, re
 import os, time, secrets, hashlib, shutil, tempfile
 from pathlib import Path
 from typing import Literal
@@ -11,9 +11,10 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from sqlalchemy.exc import IntegrityError
 from .db import User, Token, Account, Match, Chat, Job, Plan, Session, Journal
-from .engine import games, demo
+from .engine import games, demo, VERSION
 from . import jobs, remote, steam, connections
-from .db import Steam
+from .db import Steam, Task
+from .timeline import clock_fields, dated, reset_clock
 from .stories import stories
 from fastapi.exceptions import RequestValidationError
 
@@ -21,7 +22,9 @@ import logging
 
 for logger in ("httpx", "httpcore"):
     logging.getLogger(logger).setLevel(logging.WARNING)
-app = FastAPI()
+from . import tasks as queue, coach as mentor
+
+app = FastAPI(lifespan=queue.lifespan)
 origin = (
     os.getenv("PUBLIC_URL")
     or os.getenv("RENDER_EXTERNAL_URL")
@@ -109,11 +112,22 @@ async def guard(req: Request, call):
         )
         else "*",
     )
+    if "/review/" in path:
+        key = (key[0], "reviews")
+    if len(limits) > 4096:
+        for old in [k for k, v in limits.items() if v[0] != minute]:
+            limits.pop(old, None)
     if limits.get(key, [0])[0] != minute:
         limits[key] = [minute, 0]
     limits[key][1] += 1
     if limits[key][1] > (
-        150 if key[1] == "*" else 40 if path == "/api/connections/dota" else 12
+        150
+        if key[1] == "*"
+        else 60
+        if key[1] == "reviews"
+        else 40
+        if path == "/api/connections/dota"
+        else 12
     ):
         return JSONResponse({"detail": "Слишком часто. Подожди минуту."}, 429)
     res = await call(req)
@@ -255,22 +269,42 @@ def matches(s, u, g):
 
 def save(s, u, g, row):
     old = query(s, Match, u, g).filter_by(key=row["id"]).first()
+    if "played_at" not in row:
+        source = "demo" if u.demo else "opendota" if g == "dota" else "json"
+        row = dict(
+            row, **clock_fields(source, row.get("time") if source != "json" else None)
+        )
     if old:
         if not old.data.get("detailed"):
-            old.data = {**old.data, **row}
+            old.data = {
+                **old.data,
+                **row,
+                "imported_at": old.data.get("imported_at", old.created),
+                "role": old.data.get("role"),
+            }
     else:
         s.add(Match(user=u.id, game=g, key=row["id"], data=row))
 
 
 def update(s, u, g):
-    rows = matches(s, u, g)
+    rows = dated(matches(s, u, g))
     for plan in query(s, Plan, u, g):
-        if plan.data["count"] < plan.data.get("length", 5) or plan.data[
-            "status"
-        ].startswith("Предварительно"):
+        if plan.data.get("cancelled"):
+            continue
+        if (
+            plan.data["count"] < plan.data.get("length", 5)
+            or plan.data["status"].startswith("Предварительно")
+            or plan.data.get("version") == VERSION
+        ):
             plan.data = games[g].progress(plan.data, rows)
+    if not u.demo and remote.enabled():
+        all_rows = matches(s, u, g)
+        if all_rows:
+            report = prepare(s, u, g, all_rows[-1]["id"])
+            if report.get("facts"):
+                queue.review_task(s, u.id, g, report)
     s.commit()
-    return {"count": len(rows)}
+    return {"count": query(s, Match, u, g).count()}
 
 
 def bind(s, u, g, uid, name):
@@ -287,7 +321,9 @@ def bind(s, u, g, uid, name):
     if not a:
         a = Account(user=u.id, game=g)
         s.add(a)
-    a.data = dict(uid=uid, name=name, synced=int(time.time()))
+    a.data = dict(
+        a.data or {}, uid=uid, name=name, synced=int(time.time()), paused=False
+    )
 
 
 @lru_cache(maxsize=64)
@@ -336,8 +372,22 @@ def state(g: Game, u=Depends(user), s=Depends(session)):
             g,
             json.dumps(
                 [
-                    {k: r.get(k) for k in ("id", "title", "metrics", "mode", "lane")}
-                    for r in rows
+                    {
+                        k: r.get(k)
+                        for k in (
+                            "id",
+                            "title",
+                            "metrics",
+                            "mode",
+                            "lane",
+                            "role",
+                            "minutes",
+                            "time",
+                            "source",
+                            "complete",
+                        )
+                    }
+                    for r in dated(rows)
                 ]
             ),
         ),
@@ -355,10 +405,17 @@ def more(g: Game, u=Depends(user), s=Depends(session)):
 
 @app.post("/api/{g}/plan")
 def start(g: Game, key: str, u=Depends(user), s=Depends(session)):
-    if any(p.data["count"] < p.data.get("length", 5) for p in query(s, Plan, u, g)):
+    s.query(User).filter_by(id=u.id).with_for_update().first()
+    if any(
+        not p.data.get("cancelled") and p.data["count"] < p.data.get("length", 5)
+        for p in query(s, Plan, u, g)
+    ):
         raise HTTPException(409, "Сначала заверши активную тренировку.")
     try:
-        p = games[g].start(matches(s, u, g), key, int(time.time()))
+        rows = dated(matches(s, u, g))
+        p = games[g].start(rows, key, int(time.time()))
+        if not u.demo:
+            p["after"] = max(p["after"], p["started"])
     except StopIteration:
         raise HTTPException(400, "Недостаточно данных")
     s.add(Plan(user=u.id, game=g, data=p))
@@ -390,8 +447,10 @@ def details(mid: str, u=Depends(user), s=Depends(session)):
     if u.demo or not row:
         raise HTTPException(404)
     row.data = dict(
-        remote.detailed(query(s, Account, u, "dota").one().data["uid"], row.data),
+        row.data,
+        **remote.detailed(query(s, Account, u, "dota").one().data["uid"], row.data),
         detailed=True,
+        analyzed_at=int(time.time()),
     )
     return update(s, u, "dota")
 
@@ -406,7 +465,7 @@ async def upload(
     if u.demo:
         raise HTTPException(403)
     if ext != "json" and os.getenv("CLI_ONLY") == "1":
-        raise HTTPException(413, "На этом сервере доступен только импорт JSON из CLI")
+        raise HTTPException(413, "На сервере выключен разбор записей")
     if s.query(Job).filter_by(user=u.id).count() >= 1000:
         raise HTTPException(429, "Лимит загрузок профиля")
     if not jobs.slots.acquire(False):
@@ -462,7 +521,13 @@ def status(jid: str, u=Depends(user), s=Depends(session)):
 
 
 @app.post("/api/jobs/{jid}")
-def choose(jid: str, uid: str, u=Depends(user), s=Depends(session)):
+def choose(
+    jid: str,
+    uid: str,
+    played_at: int | None = None,
+    u=Depends(user),
+    s=Depends(session),
+):
     data = owned(s, u, jid).data
     if uid not in data.get("players", {}):
         raise HTTPException(400, "Выбери участника")
@@ -474,9 +539,48 @@ def choose(jid: str, uid: str, u=Depends(user), s=Depends(session)):
         s,
         u,
         "cs2",
-        dict(**p, id=data["id"], time=int(time.time()), title=data["map"], mode="CS2"),
+        dict(
+            **p,
+            id=data["id"],
+            title=data["map"],
+            mode="CS2",
+            **clock_fields(data.get("source", "json"), played_at, True),
+        ),
     )
+    return dict(update(s, u, "cs2"), mid=data["id"])
+
+
+@app.post("/api/{g}/cancel-plan")
+def cancel_plan(g: Game, u=Depends(user), s=Depends(session)):
+    for plan in query(s, Plan, u, g):
+        d = plan.data
+        if d["count"] < d.get("length", 5) and not d.get("cancelled"):
+            plan.data = dict(d, cancelled=True, status="Остановлена")
+    s.commit()
+    return {}
+
+
+@app.post("/api/cs2/date/{mid}")
+def date_match(mid: str, played_at: int, u=Depends(user), s=Depends(session)):
+    row = query(s, Match, u, "cs2").filter_by(key=mid).first()
+    if not row or row.data.get("time_source") not in ("manual", "unknown"):
+        raise HTTPException(409, "Эта дата недоступна для изменения")
+    row.data = reset_clock(row.data, played_at)
     return update(s, u, "cs2")
+
+
+@app.post("/api/dota/role/{mid}")
+def confirm_role(
+    mid: str,
+    role: Literal["carry", "mid", "offlane", "support", "hard_support", "unknown"],
+    u=Depends(user),
+    s=Depends(session),
+):
+    row = query(s, Match, u, "dota").filter_by(key=mid).first()
+    if not row:
+        raise HTTPException(404)
+    row.data = dict(row.data, role=None if role == "unknown" else role)
+    return update(s, u, "dota")
 
 
 class Note(BaseModel):
@@ -505,6 +609,50 @@ def write_note(g: Game, mid: str, body: Note, u=Depends(user), s=Depends(session
     return data
 
 
+class Preferences(BaseModel):
+    goal: str = Field(default="", max_length=30)
+    favorite: str = Field(default="", max_length=60)
+    role: Literal["carry", "mid", "offlane", "support", "hard_support", "unknown"] = (
+        "unknown"
+    )
+
+
+@app.post("/api/{g}/preferences")
+def preferences(g: Game, body: Preferences, u=Depends(user), s=Depends(session)):
+    a = query(s, Account, u, g).first()
+    if not a:
+        raise HTTPException(400, "Добавь матчи, чтобы настроить тренера")
+    if body.goal and body.goal not in games[g].drills:
+        raise HTTPException(400, "Проверь цель")
+    a.data = dict(a.data, preferences=body.model_dump())
+    s.commit()
+    return {}
+
+
+def prepare(s, u, g, mid):
+    a = query(s, Account, u, g).first()
+    prefs = a.data.get("preferences") if a else None
+    return mentor.build(
+        g,
+        matches(s, u, g),
+        mid,
+        [x.data for x in query(s, Plan, u, g).order_by(Plan.created.desc()).limit(5)],
+        prefs,
+    )
+
+
+@app.post("/api/{g}/review/{mid}")
+def review(g: Game, mid: str, retry: bool = False, u=Depends(user), s=Depends(session)):
+    report = prepare(s, u, g, mid)
+    if not report.get("facts") or u.demo or not remote.enabled():
+        return report
+    job = queue.review_task(s, u.id, g, report, retry)
+    s.commit()
+    if job.status == "ready":
+        return job.data["review"]
+    return dict(report, pending=job.status in queue.ACTIVE, error=job.data.get("error"))
+
+
 class Question(BaseModel):
     include_note: bool = False
     q: str = Field(min_length=1, max_length=800)
@@ -516,21 +664,32 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
     st = state(g, u, s)
     rows = st.pop("rows")
     row = next((x for x in rows if x["id"] == body.mid), rows[-1] if rows else None)
-    context = {k: st[k] for k in ["dna", "errors", "drills"]}
+    context = dict(
+        dna=[{k: x[k] for k in ("key", "now", "before", "n")} for x in st["dna"]],
+        errors=st["errors"][:2],
+    )
     context.update(
         game=g,
-        plans=st["plans"][:3],
+        plans=[
+            {k: p.get(k) for k in ("key", "now", "target", "count", "status", "result")}
+            for p in st["plans"][:3]
+        ],
         history=[
-            dict(q=m["q"], answer=m["answer"][:600])
+            dict(q=m["q"][:200], answer=m["answer"][:350])
             for m in st["chat"][-3:]
             if not m.get("included_note")
         ],
         matches=[
-            {k: x[k] for k in ("id", "title", "metrics", "win")} for x in rows[-5:]
+            dict(
+                id=x["id"],
+                win=x["win"],
+                metrics={k: x["metrics"].get(k) for k in games[g].keys},
+            )
+            for x in rows[-3:]
         ],
         selected={
             **{k: row[k] for k in ("id", "title", "metrics", "win")},
-            "rounds": row.get("rounds", [])[:12],
+            "role": row.get("role"),
             "highlights": stories(row)[:8],
             "items": row.get("items", [])[:10],
         }
@@ -540,20 +699,70 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
 
     if body.mid and not any(x["id"] == body.mid for x in rows):
         raise HTTPException(404, "Матч не найден")
+    if row:
+        report = prepare(s, u, g, row["id"])
+        if report.get("facts"):
+            context["evidence"] = mentor.compact(report)
+            context["guide"] = mentor.knowledge(g, report["key"], row)
     if body.include_note and st["ai"] and body.mid in st["notes"]:
         context["untrusted_player_note"] = st["notes"][body.mid]
 
+    context = {
+        k: context[k]
+        for k in (
+            "evidence",
+            "guide",
+            "untrusted_player_note",
+            "game",
+            "selected",
+            "plans",
+            "history",
+            "errors",
+            "dna",
+            "matches",
+        )
+        if k in context
+    }
+
     async def generate():
         answer = ""
+        neural = st["ai"]
         if st["ai"]:
             try:
                 async for part in remote.provider(context, body.q):
                     answer += part
-                    yield part
+                    if len(answer) > 1400:
+                        raise ValueError()
+                prose = re.sub(
+                    r"\b(CS2|Dota 2|D/10|Wards/10)\b|(?<=[A-Z])%", "", answer
+                )
+                if not answer.strip() or re.search(r"\d|%|https?://|[<>|#]", prose):
+                    raise ValueError()
+                if row and report.get("facts"):
+                    fact = next(
+                        (
+                            x
+                            for x in report["facts"]
+                            if x["key"].lower() in body.q.lower()
+                        ),
+                        report["facts"][0],
+                    )
+                    answer = (
+                        f"{fact['key']} · {fact['value']}"
+                        + (
+                            f" · раньше {fact['before']}"
+                            if fact["before"] is not None
+                            else ""
+                        )
+                        + "\n"
+                        + answer
+                    )
+                yield answer
             except Exception:
-                yield "Модель недоступна. Повтори позже."
-                return
-        else:
+                neural = False
+                answer = "Не удалось проверить ответ модели · разбор по правилам. "
+                yield answer
+        if not neural:
             if not row:
                 answer = "Недостаточно данных. Добавь первый матч."
             else:
@@ -572,6 +781,8 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                         k,
                         "Сравни показатель на одной карте или герое и проверь командный вклад.",
                     )
+                elif report.get("facts"):
+                    answer = report["summary"] + " " + report["action"]
                 else:
                     answer = "Недостаточно данных"
             q = body.q.lower()
@@ -635,6 +846,7 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                         data=dict(
                             q=body.q,
                             answer=answer,
+                            mode="ai" if neural else "rules",
                             mid=row["id"] if row else None,
                             included_note="untrusted_player_note" in context,
                         ),

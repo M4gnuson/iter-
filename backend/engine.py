@@ -3,7 +3,16 @@ from statistics import mean, median, pstdev, quantiles
 from random import Random
 from .replay import ratio
 
-VERSION = "2.0"
+VERSION = "3.0"
+SUPPORT = ("support", "hard_support")
+
+
+def allowed(key, role):
+    if key in ("GPM", "LH/min"):
+        return role in ("carry", "mid", "offlane")
+    if key in ("Wards/10",):
+        return role in SUPPORT
+    return True
 
 
 def mad(xs):
@@ -17,6 +26,10 @@ def comparable(rows, key):
         context=last["title"] if key not in ("FD%", "D/10") else None,
         mode=last.get("mode"),
         lane=last.get("lane") or None,
+        role=last.get("role"),
+        short=(last["minutes"] < 25)
+        if last.get("minutes") and last.get("mode") != "CS2"
+        else None,
     )
     return [r for r in rows if matches_context(r, ctx)], ctx
 
@@ -26,6 +39,13 @@ def matches_context(r, ctx):
         (not ctx.get("context") or r["title"] == ctx["context"])
         and (not ctx.get("mode") or r.get("mode") == ctx["mode"])
         and (not ctx.get("lane") or r.get("lane") == ctx["lane"])
+        and ("role" not in ctx or ctx.get("role") == r.get("role"))
+        and (
+            ctx.get("short") is None
+            or r.get("minutes")
+            and (r["minutes"] < 25) == ctx["short"]
+        )
+        and r.get("complete") is not False
         and ("mode" not in ctx or (r["metrics"].get("Rounds", 8) or 0) >= 8)
     )
 
@@ -65,7 +85,7 @@ class GameAdapter:
                     sign=sign,
                 )
             )
-            if key not in self.drills:
+            if key not in self.drills or not allowed(key, rows[-1].get("role")):
                 continue
             pool, ctx = comparable(rows, key)
             pool = [r for r in pool if r["metrics"].get(key) is not None]
@@ -93,16 +113,34 @@ class GameAdapter:
                         threshold=round(threshold, 2),
                         priority=round(delta / threshold, 2),
                         examples=bad,
+                        version=VERSION,
+                        values=[
+                            {
+                                "id": r["id"],
+                                "value": r["metrics"][key],
+                                "time": r.get("time"),
+                            }
+                            for r in pool[-2 * n :]
+                        ],
                         baseline=[r["id"] for r in pool[-2 * n : -n]],
                         exercise=self.drills[key],
                         confidence="средняя" if n == 5 and ctx["context"] else "низкая",
                     )
                 )
         findings.sort(key=lambda f: -f["priority"])
-        return dict(version=VERSION, dna=dna, errors=findings, drills=self.drills)
+        return dict(
+            version=VERSION,
+            dna=dna,
+            errors=findings,
+            drills={
+                k: v
+                for k, v in self.drills.items()
+                if allowed(k, rows[-1].get("role") if rows else None)
+            },
+        )
 
     def start(self, rows, key, stamp):
-        if not rows:
+        if not rows or not allowed(key, rows[-1].get("role")):
             raise StopIteration
         after = max(r["time"] for r in rows)
         rows, ctx = comparable(rows, key)
@@ -116,6 +154,8 @@ class GameAdapter:
         values = [r["metrics"][key] for r in rows if r["metrics"].get(key) is not None][
             -10:
         ]
+        if d["now"] <= 0 or ("%" in key and d["now"] >= 100 and d["sign"] > 0):
+            raise StopIteration
         noise = mad(values) / max(0.01, d["now"])
         length = 7 if len(values) < 6 or noise > 0.55 else 4 if noise < 0.1 else 5
         step = min(0.12, max(0.025, 0.18 * noise))
@@ -135,21 +175,40 @@ class GameAdapter:
             version=VERSION,
             target=round(min(100, target) if "%" in key else target, 2),
             guard=mean(guard) if guard else None,
+            controls={
+                k: round(mean(xs), 2)
+                for k in (["ADR", "KAST%"] if self.source == "dem" else ["KP%", "D/10"])
+                if k != key
+                and len(
+                    xs := [
+                        r["metrics"][k]
+                        for r in rows[-5:]
+                        if r["metrics"].get(k) != None
+                    ]
+                )
+                >= 1
+            },
+            baseline_ids=[r["id"] for r in rows if r["metrics"].get(key) != None][
+                -d["n"] :
+            ],
             count=0,
             status="В работе",
             result=None,
         )
 
     def progress(self, p, rows):
-        future = [
-            r["metrics"]
+        if p.get("cancelled"):
+            return p
+        eligible = [
+            r
             for r in rows
             if r["time"] > p["after"]
             and matches_context(r, p)
             and r["metrics"].get(p["key"]) is not None
         ][: p.get("length", 5)]
+        future = [r["metrics"] for r in eligible]
         if not future:
-            return p
+            return dict(p, count=0, result=None, status="В работе", evaluated=[])
         result = round(mean(m[p["key"]] for m in future), 2)
         status = "В работе"
         if len(future) == p.get("length", 5):
@@ -163,7 +222,30 @@ class GameAdapter:
                 status = "Предварительно · проверь вклад"
             elif mean(guard) < 0.9 * p["guard"]:
                 status = "Изменить подход · снизился командный вклад"
-        return dict(p, count=len(future), result=result, status=status)
+            if "controls" in p:
+                status = (
+                    "Закрепить результат"
+                    if (result - p["target"]) * p["sign"] >= 0
+                    else "Повторить тренировку"
+                )
+                if not p["controls"]:
+                    status = "Предварительно · проверь вклад"
+                for k, base in p["controls"].items():
+                    xs = [m[k] for m in future if m.get(k) != None]
+                    if len(xs) < len(future):
+                        status = "Предварительно · проверь вклад"
+                    elif (
+                        mean(xs) > 1.1 * base if k == "D/10" else mean(xs) < 0.9 * base
+                    ):
+                        status = "Изменить подход · ухудшился " + k
+                        break
+        return dict(
+            p,
+            count=len(future),
+            result=result,
+            status=status,
+            evaluated=[r["id"] for r in eligible],
+        )
 
 
 games = {
@@ -191,8 +273,11 @@ games = {
             "Hero/min",
             "Tower/min",
             "Heal/min",
+            "Wards/10",
         ],
         {
+            "Wards/10": "Перед выходом команды к объекту проверь обзор подходов и попроси прикрыть установку. Сопоставь частоту с участием в командных событиях.",
+            "LH/min": "После каждой волны отмечай, где доступен следующий безопасный ресурс. Проверь темп добиваний и участие в боях.",
             "D/10": "Перед переходом на другую линию проверь видимость и положение союзников. После игры разбери смерти.",
             "KP%": "До командных событий сверяй доступность телепорта и заранее обсуждай сбор.",
             "XPM": "Отмечай длинные перемещения без получения опыта. Сверяй их с задачами своей роли.",
@@ -251,6 +336,34 @@ def dota(r, hero, detail=None):
             m[label + "/min"] = ratio(m[label], minutes)
     for key in ["denies", "net_worth", "obs_placed", "sen_placed"]:
         m[key] = r.get(key)
+    if m["obs_placed"] is not None:
+        m["Wards/10"] = ratio(m["obs_placed"], minutes, 10)
+    if detail and detail.get("players"):
+        peers = [
+            x
+            for x in detail["players"]
+            if (x["player_slot"] < 128) == radiant and x.get("gold_per_min") != None
+        ]
+        if len(peers) == 5 and m["GPM"] is not None:
+            m["Gold share%"] = ratio(
+                m["GPM"], sum(x["gold_per_min"] for x in peers), 100
+            )
+        log = [
+            e["time"]
+            for player in detail["players"]
+            if (player["player_slot"] < 128) != radiant
+            for e in player.get("kills_log") or []
+            if r.get("hero_id")
+            and e.get("key") == r.get("hero_key")
+            and e.get("time") is not None
+        ]
+        if log and len(log) == m["D"]:
+            for a, b, stage in [
+                (-300, 600, "Early"),
+                (600, 1500, "Mid"),
+                (1500, 99999, "Late"),
+            ]:
+                m[stage + " deaths"] = sum(a <= t < b for t in log)
     return dict(
         id=str(r["match_id"]),
         time=r["start_time"],
