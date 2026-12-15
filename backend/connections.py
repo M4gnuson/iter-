@@ -147,6 +147,9 @@ def install(app):
             )
         return dict(
             games=games,
+            code_search=bool(
+                os.getenv("STEAM_API_KEY") and os.getenv("STEAM_ENCRYPTION_KEY")
+            ),
             local=bool(u.password),
             auto=coordinator.configured(),
             steam=dict(
@@ -286,7 +289,13 @@ def install(app):
 
     @router.get("/api/sync")
     def sync_status(u=Depends(real), s=Depends(session)):
-        rows = s.query(Task).filter_by(user=u.id).order_by(Task.due.desc()).all()
+        owned = s.query(Task).filter_by(user=u.id)
+        active = owned.filter(Task.status.in_(queue.ACTIVE)).count()
+        rows = (
+            owned.order_by(Task.status.in_(queue.ACTIVE).desc(), Task.due.desc())
+            .limit(30)
+            .all()
+        )
 
         def info(t):
             return dict(
@@ -302,7 +311,7 @@ def install(app):
             )
 
         return dict(
-            active=sum(t.status in queue.ACTIVE for t in rows),
+            active=active,
             auto=coordinator.configured(),
             tasks=[info(t) for t in rows[:30]],
         )

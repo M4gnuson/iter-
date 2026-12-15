@@ -446,12 +446,10 @@ def details(mid: str, u=Depends(user), s=Depends(session)):
     row = query(s, Match, u, "dota").filter_by(key=mid).first()
     if u.demo or not row:
         raise HTTPException(404)
-    row.data = dict(
-        row.data,
-        **remote.detailed(query(s, Account, u, "dota").one().data["uid"], row.data),
-        detailed=True,
-        analyzed_at=int(time.time()),
-    )
+    detail = remote.detailed(query(s, Account, u, "dota").one().data["uid"], row.data)
+    s.refresh(row, with_for_update=True)
+    if detail.get("advanced") or not row.data.get("advanced"):
+        row.data = dict(row.data, **detail, detailed=True, analyzed_at=int(time.time()))
     return update(s, u, "dota")
 
 
@@ -576,7 +574,7 @@ def confirm_role(
     u=Depends(user),
     s=Depends(session),
 ):
-    row = query(s, Match, u, "dota").filter_by(key=mid).first()
+    row = query(s, Match, u, "dota").filter_by(key=mid).with_for_update().first()
     if not row:
         raise HTTPException(404)
     row.data = dict(row.data, role=None if role == "unknown" else role)
@@ -760,8 +758,7 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                 yield answer
             except Exception:
                 neural = False
-                answer = "Не удалось проверить ответ модели · разбор по правилам. "
-                yield answer
+                answer = ""
         if not neural:
             if not row:
                 answer = "Недостаточно данных. Добавь первый матч."
@@ -836,6 +833,10 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                         ),
                     )
                     answer += f". Максимум K — раунд {best.get('round', '—')} ({best.get('K', '—')})."
+            if st["ai"]:
+                answer = (
+                    "Не удалось проверить ответ модели · разбор по правилам. " + answer
+                )
             yield answer
         if answer:
             with Session.begin() as store:

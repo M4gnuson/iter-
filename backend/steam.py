@@ -1,6 +1,6 @@
 """Steam OpenID direct verification, fixed-endpoint Web API clients."""
 
-import hashlib, os, re, secrets, time, json
+import base64, hashlib, os, re, secrets, time, json
 from urllib.parse import urlencode, urlsplit
 from datetime import datetime
 import httpx
@@ -193,7 +193,11 @@ def profile(uid):
 
 def cipher():
     try:
-        return Fernet(os.environ["STEAM_ENCRYPTION_KEY"])
+        raw = os.environ["STEAM_ENCRYPTION_KEY"]
+        # Render Blueprint generateValue provides 256 random bits as hex.
+        if re.fullmatch(r"[a-fA-F0-9]{64}", raw):
+            return Fernet(base64.urlsafe_b64encode(bytes.fromhex(raw)))
+        return Fernet(raw)
     except (ValueError, KeyError):
         raise HTTPException(503, "Не настроен ключ шифрования")
 

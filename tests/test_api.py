@@ -651,3 +651,39 @@ class Tests(unittest.TestCase):
                 self.assertRaises(coach.ProviderError),
             ):
                 asyncio.run(coach.generate(report, "cs2"))
+
+    def test_auto_key_format(self):
+        from backend.steam import cipher
+
+        with patch.dict(os.environ, STEAM_ENCRYPTION_KEY=secrets.token_hex(32)):
+            self.assertEqual(cipher().decrypt(cipher().encrypt(b"test")), b"test")
+
+    def test_incomplete_stream_and_undated_match(self):
+        self.assertEqual(self.c.post("/api/cs2/review/missing").status_code, 404)
+        doc = dict(
+            version=1,
+            id="f" * 64,
+            map="de_mirage",
+            players={
+                "123": dict(
+                    name="test", metrics={"ADR": 90}, rounds=[], weapons={}, win=None
+                )
+            },
+        )
+        path, _ = self.upload("json", json.dumps(doc).encode())
+        self.c.post(path + "?uid=123").raise_for_status()
+
+        async def broken(*args):
+            yield "unsupported 999"
+            raise ValueError()
+
+        with (
+            patch("backend.remote.enabled", return_value=True),
+            patch("backend.remote.provider", broken),
+        ):
+            r = self.c.post("/api/cs2/coach", json={"q": "Что улучшить?"})
+        self.assertNotIn("999", r.text)
+        self.assertIn("90", r.text)
+        self.assertEqual(
+            r.text, self.c.get("/api/cs2/state").json()["chat"][-1]["answer"]
+        )

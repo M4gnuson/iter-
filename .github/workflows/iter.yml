@@ -77,7 +77,7 @@ jobs:
           docker build -t iter:test .
           docker run -d --name iter -p 127.0.0.1:8137:8137 -e PORT=8137 -e PRODUCTION=1 -e PUBLIC_URL=https://iter.example -e CLI_ONLY=1 iter:test
           trap 'docker logs iter; docker stop iter' EXIT
-          curl -fsS --retry 20 --retry-connrefused --retry-delay 2 http://127.0.0.1:8137/ready
+          curl -fsS --retry 30 --retry-all-errors --max-time 5 --retry-delay 2 http://127.0.0.1:8137/ready
           curl -fsS http://127.0.0.1:8137/health
           curl -fsS http://127.0.0.1:8137/ | grep 'id="root"'
           curl -fsS -X POST -H 'Origin: https://iter.example' -d '{}' http://127.0.0.1:8137/api/demo

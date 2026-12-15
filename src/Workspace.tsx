@@ -119,12 +119,20 @@ export default function Workspace({
         {error ? (
           <>
             <p role="alert">{error}</p>
+            <button className="btn black" onClick={() => run(load)}>
+              Повторить подключение
+            </button>
             <a href="#/login">
               Войти <ArrowUpRight size="1em" />
             </a>
           </>
         ) : (
-          <div className="skeleton" />
+          <>
+            <p role="status">
+              Подключаемся к ITER. Первый запуск сервера может занять минуту.
+            </p>
+            <div className="skeleton" />
+          </>
         )}
       </div>
     );
@@ -334,8 +342,8 @@ export default function Workspace({
             Добавить демо-матч
           </button>
         ) : (
-          <a href={url + "upload"}>
-            Загрузить матч <ArrowUpRight size="1em" />
+          <a href={url + "connections"}>
+            Обновить матчи <ArrowUpRight size="1em" />
           </a>
         ))}
     </div>

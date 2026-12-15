@@ -1,10 +1,9 @@
 """One bounded worker per deployment. Durable jobs with expiring claims."""
 
 from contextlib import asynccontextmanager
-import os, secrets, time, tempfile, threading
+import secrets, time, tempfile, threading
 from pathlib import Path
 from fastapi import HTTPException
-from sqlalchemy import or_
 from .db import Session, Task, Steam, User, Match, Account
 from . import coordinator, steam, remote, jobs
 from .timeline import clock_fields
@@ -172,7 +171,8 @@ def work(job):
                 .with_for_update()
                 .one()
             )
-            m.data = dict(m.data, **detail, detailed=True, analyzed_at=now())
+            if detail.get("advanced") or not m.data.get("advanced"):
+                m.data = dict(m.data, **detail, detailed=True, analyzed_at=now())
             t.status = "ready"
             t.data = dict(mid=data["id"])
             t.lease = None
@@ -196,9 +196,10 @@ def work(job):
         bind(s, u, "dota", account, name)
         for r in rows:
             save(s, u, "dota", r)
+        # OpenDota may publish an unparsed result first. Revisit recent
+        # basic reports on a later refresh, with a six-hour cooldown.
         for r in rows[:3]:
-            if r["id"] not in old:
-                detail_task(s, user, r)
+            detail_task(s, user, r)
         more = not first_import and not old and len(rows) == 20 and offset < 480
         t.data = dict(
             added=data.get("added", 0) + len(rows) - len(old), offset=offset + 20
@@ -211,7 +212,26 @@ def work(job):
 
 
 def detail_task(s, user, r):
-    enqueue(s, user, "dota", "details", r["id"], dict(id=r["id"], title=r["title"]))
+    payload = dict(id=r["id"], title=r["title"])
+    existing = (
+        s.query(Task)
+        .filter_by(user=user, game="dota", kind="details", ref=r["id"])
+        .first()
+    )
+    if not existing:
+        enqueue(s, user, "dota", "details", r["id"], payload)
+    elif (
+        existing.status == "ready"
+        and existing.due < now() - 21600
+        and r.get("time", 0) > now() - 7 * 86400
+    ):
+        saved = s.query(Match).filter_by(user=user, game="dota", key=r["id"]).first()
+        if saved and not saved.data.get("advanced"):
+            existing.status = "queued"
+            existing.attempts = 0
+            existing.due = now()
+            existing.data = payload
+            wake.set()
 
 
 def tick():

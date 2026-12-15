@@ -76,6 +76,7 @@ export function ReviewPanel({ game, s, reload, r }: { r: Match } & Props) {
   }, [
     r.id,
     r.advanced,
+    r.analyzed_at,
     r.role,
     r.time,
     attempt,
@@ -112,6 +113,21 @@ export function ReviewPanel({ game, s, reload, r }: { r: Match } & Props) {
         <h3>{report.title}</h3>
         <p>{report.summary}</p>
         <p>{report.action}</p>
+        {!r.time && game === "cs2" && (
+          <button
+            className="btn hot"
+            onClick={() => {
+              const form =
+                document.querySelector<HTMLDetailsElement>(".date-edit");
+              if (form) {
+                form.open = true;
+                form.querySelector("input")?.focus();
+              } else location.hash = url(game) + "match/" + r.id;
+            }}
+          >
+            Указать дату игры
+          </button>
+        )}
         {report.target && (
           <small>
             Ориентир · {report.key} {format(report.target.target, report.key)}{" "}
@@ -475,6 +491,12 @@ type Result = {
     added?: number;
   }[];
 };
+const taskType: Record<string, string> = {
+  review: "Разбор тренера",
+  sync: "История",
+  details: "Детали матча",
+  replay: "Запись матча",
+};
 const names: Record<string, string> = {
   queued: "В очереди",
   lookup: "Запрос в Steam",
@@ -564,13 +586,17 @@ export function Sync({
       {tasks.slice(0, 8).map((t) => (
         <div key={t.id}>
           <b>
-            {t.game === "cs2" ? "CS2" : "Dota 2"} · {names[t.status]}
+            {t.game === "cs2" ? "CS2" : "Dota 2"} · {taskType[t.kind]} ·{" "}
+            {names[t.status]}
           </b>{" "}
           {t.error}
           {t.added != null ? " · новых " + t.added : ""}{" "}
           {t.mid && t.status === "ready" && (
             <a href={url(t.game) + "match/" + t.mid}>К отчёту ↗</a>
           )}{" "}
+          {t.status === "unavailable" && t.game === "cs2" && (
+            <a href={url("cs2") + "upload"}>Резервный импорт ↗ </a>
+          )}
           {t.error && t.status !== "retry" && (
             <button
               onClick={async () => {

@@ -20,6 +20,7 @@ type GameData = {
 };
 type Info = {
   auto: boolean;
+  code_search: boolean;
   steam: null | {
     uid: string;
     dota: string;
@@ -167,7 +168,11 @@ export function Connections({
             (data?.auto
               ? ". Запросим доступные записи."
               : ". Автозагрузка на сервере выключена.")
-        : "Новых кодов нет",
+        : form
+          ? data?.auto
+            ? "Коды приняты. Проверяем доступность записи."
+            : "Доступ подтверждён. Новых кодов пока нет."
+          : "Новых кодов нет",
     );
   }
   const feedback = (
@@ -414,7 +419,12 @@ export function Connections({
                       : "На этом сервере доступен только поиск кодов. Для разбора нужна запись."}{" "}
                     Обнаружено по кодам — {steam.found}.
                   </p>
-                  {connected ? (
+                  {!data.code_search ? (
+                    <p>
+                      Поиск матчей Steam выключен. Для подключения владельцу
+                      сервиса нужно настроить ключи Steam.
+                    </p>
+                  ) : connected ? (
                     <button
                       className="btn black"
                       disabled={busy}
