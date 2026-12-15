@@ -75,4 +75,10 @@ class Job(Record, Base):
     digest = Column(String)
 
 
+class Journal(Base):
+    __tablename__ = "journal_entries"
+    match = Column(String, ForeignKey("matches.id"), primary_key=True)
+    data = Column(JSON, nullable=False)
+
+
 Base.metadata.create_all(db)

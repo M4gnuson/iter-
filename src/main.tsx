@@ -22,8 +22,8 @@ function Auth({ mode }: { mode: string }) {
       else sessionStorage.removeItem("iter");
       location.hash =
         "#/app/" +
-        (location.hash.endsWith("dota") ? "dota" : "cs2") +
-        "/overview";
+        (location.hash.split("/")[2] === "dota" ? "dota" : "cs2") +
+        (demo && location.hash.endsWith("/coach") ? "/coach" : "/overview");
     } catch (e) {
       E(String(e));
       B(false);

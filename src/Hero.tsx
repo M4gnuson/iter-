@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUpRight, Play, Menu } from "lucide-react";
+import { ArrowDown, ArrowUpRight, Play, Menu, Sun, Moon } from "lucide-react";
 import { useState } from "react";
 export function Logo() {
   return (
@@ -17,98 +17,116 @@ export function Logo() {
   );
 }
 export function Hero() {
+  const [light, setLight] = useState(localStorage.iterLight === "yes");
   const [menu, toggle] = useState(false);
   return (
-    <section className="hero wrap">
-      <header>
-        <Logo />
-        <nav className={menu ? "open" : ""} onClick={() => toggle(false)}>
-          {["Как работает", "Player DNA", "Игры", "FAQ"].map((l, i) => (
-            <a key={l} href={"#" + ["cycle", "dna", "games", "faq"][i]}>
-              {l}
-            </a>
-          ))}
-        </nav>
-        <a className="btn black" href="#/login">
-          Войти <ArrowUpRight />
-        </a>
-        <button
-          aria-label="Меню"
-          className="menu"
-          onClick={() => toggle(!menu)}
-        >
-          <Menu />
-        </button>
-      </header>
-      <main>
-        <div className="intro">
-          <h1>
-            играй<b>.</b>
-            <br />
-            ошибайся<b>.</b>
-            <br />
-            расти<b>.</b>
-          </h1>
-          <p>
-            ITER превращает твои матчи в персональную программу развития для CS2
-            и Dota 2.
-          </p>
-          <div className="actions">
-            <a className="btn hot" href="#/signup">
-              Начать развитие <ArrowUpRight />
-            </a>
-            <a className="btn" href="#/demo">
-              <Play fill="currentColor" size={17} /> Смотреть демо
+    <div className={light ? "cover" : "cover night"}>
+      <section className="hero wrap">
+        <header>
+          <Logo />
+          <nav className={menu ? "open" : ""} onClick={() => toggle(false)}>
+            {["Как работает", "Player DNA", "Игры", "FAQ"].map((l, i) => (
+              <a key={l} href={"#" + ["cycle", "dna", "games", "faq"][i]}>
+                {l}
+              </a>
+            ))}
+          </nav>
+          <div className="login-actions">
+            <button
+              className="theme"
+              aria-label={light ? "Тёмный фон" : "Светлый фон"}
+              onClick={() => {
+                localStorage.iterLight = light ? "no" : "yes";
+                setLight(!light);
+              }}
+            >
+              {light ? <Moon /> : <Sun />}
+            </button>
+            <a className="btn black" href="#/login">
+              Войти <ArrowUpRight />
             </a>
           </div>
-        </div>
-        <div
-          className="art"
-          onPointerMove={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            e.currentTarget.style.setProperty(
-              "--tilt",
-              ((e.clientX - r.left) / r.width - 0.5) * 9 + "deg",
-            );
-          }}
-          onPointerLeave={(e) => e.currentTarget.style.removeProperty("--tilt")}
-        >
-          <img
-            src="./key.webp"
-            alt="Механическая клавиша ITER в разборе"
-            fetchPriority="high"
-          />
-          <svg viewBox="0 0 600 600">
-            {["АНАЛИЗ", "ТРЕНИРОВКА", "ПРОГРЕСС"].map((v, i) => {
-              const [x, y, a, b, c] = [
-                [18, 86, 230, 145, 175],
-                [592, 314, 324, 344, 415],
-                [592, 536, 315, 481, 407],
-              ][i];
-              return (
-                <a key={v} href={"#step" + i}>
-                  <path d={`M${x},${y}H${c}L${a},${b}`} strokeDasharray="6 4" />
-                  <path d={`M${x - 9} ${y}h18m-9 -9v18`} />
-                  <circle cx={a} cy={b} r="5" stroke="white" />
-                  <text
-                    x={i ? x - 16 : x + 16}
-                    y={y - 13}
-                    textAnchor={i ? "end" : "start"}
-                  >
-                    0{i + 1} / {v}
-                  </text>
-                </a>
+          <button
+            aria-expanded={menu}
+            aria-label="Меню"
+            className="menu"
+            onClick={() => toggle(!menu)}
+          >
+            <Menu />
+          </button>
+        </header>
+        <main>
+          <div className="intro">
+            <h1>
+              играй<b>.</b>
+              <br />
+              ошибайся<b>.</b>
+              <br />
+              <span>расти</span>
+              <b>.</b>
+            </h1>
+            <p>
+              ITER превращает твои матчи в персональную программу развития для
+              CS2 и Dota 2.
+            </p>
+            <div className="actions">
+              <a className="btn hot" href="#/signup">
+                Начать развитие <ArrowUpRight />
+              </a>
+              <a className="btn" href="#/demo">
+                <Play fill="currentColor" size={17} /> Смотреть демо
+              </a>
+            </div>
+          </div>
+          <div
+            className="art"
+            onPointerMove={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              e.currentTarget.style.setProperty(
+                "--tilt",
+                ((e.clientX - r.left) / r.width - 0.5) * 9 + "deg",
               );
-            })}
-          </svg>
+            }}
+            onPointerLeave={(e) =>
+              e.currentTarget.style.removeProperty("--tilt")
+            }
+          >
+            <img
+              src="./key.webp"
+              alt="Механическая клавиша ITER в разборе"
+              fetchPriority="high"
+            />
+            <svg viewBox="0 0 600 600">
+              {["АНАЛИЗ", "ТРЕНИРОВКА", "ПРОГРЕСС"].map((v, i) => {
+                const [x, y, a, b, c] = [
+                  [450, 96, 330, 141, 403],
+                  [450, 307, 300, 322, 421],
+                  [450, 479, 306, 492, 410],
+                ][i];
+                return (
+                  <a key={v} href={"#step" + i}>
+                    <path
+                      d={`M${x},${y}H${c}L${c + y - b},${b}H${a}`}
+                      strokeDasharray="6 4"
+                    />
+                    <path d={`M${a - 8} ${b}h16m-8 -8v16`} />
+
+                    <text x={x + 7} y={y + 5} textAnchor="start">
+                      0{i + 1} / {v}
+                    </text>
+                  </a>
+                );
+              })}
+            </svg>
+          </div>
+        </main>
+        <div className="baseline">
+          <a href="#cycle">
+            <ArrowDown /> Листай вниз
+          </a>
+          Every game is an iteration.
         </div>
-      </main>
-      <div className="baseline">
-        <a href="#cycle">
-          <ArrowDown /> Листай вниз
-        </a>
-        Every game is an iteration.
-      </div>
-    </section>
+      </section>
+    </div>
   );
 }

@@ -1,3 +1,5 @@
+import { Passport } from "./Passport";
+import { Journal } from "./Journal";
 import { useEffect, useState } from "react";
 import {
   Activity,
@@ -412,36 +414,7 @@ export default function Workspace({
                 {history}
               </>
             )}
-            {page === "profile" && (
-              <div className="stack">
-                <h3>{s.account?.name || s.name}</h3>
-                <p>
-                  {s.account?.uid} · {rows.length} матчей
-                </p>
-                {games.map((t) => {
-                  const rs = rows.filter((x) => x.title === t && x.win != null);
-                  return (
-                    <div key={t} className="row">
-                      {t}
-                      <b>
-                        {rs.length
-                          ? Math.round(
-                              (rs.filter((x) => x.win).length / rs.length) *
-                                100,
-                            ) +
-                            "% побед · " +
-                            rs.length +
-                            " игр"
-                          : "Недостаточно данных"}
-                      </b>
-                    </div>
-                  );
-                })}
-                <a className="btn hot" href={url + "dna"}>
-                  Открыть Player DNA
-                </a>
-              </div>
-            )}
+            {page === "profile" && <Passport s={s} game={game} />}
             {page === "dna" && <DNA data={s.dna} />}
             {page === "errors" && (
               <div className="stack">
@@ -490,6 +463,15 @@ export default function Workspace({
             )}
             {page === "match" && selected && (
               <Detail
+                journal={
+                  <Journal
+                    key={selected.id}
+                    note={s.notes[selected.id]}
+                    mid={selected.id}
+                    game={game}
+                    reload={load}
+                  />
+                }
                 row={selected}
                 url={url}
                 detail={
@@ -520,11 +502,13 @@ function average(rows: Match[], k: string) {
   return vals.length ? avg(vals) : "—";
 }
 function Detail({
+  journal,
   row: r,
   url,
   detail,
   busy,
 }: {
+  journal: React.ReactNode;
   row: Match;
   url: string;
   detail?: () => void;
@@ -556,6 +540,7 @@ function Detail({
       <a href={url + "coach/" + r.id}>
         Спросить тренера <ArrowUpRight />
       </a>
+      {journal}
       <div className="metrics">
         {Object.entries(r.metrics).map(([k, v]) => (
           <div key={k}>

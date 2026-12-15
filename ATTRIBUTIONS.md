@@ -6,3 +6,5 @@
 - [demoparser](https://github.com/LaihoE/demoparser) — MIT. Тестовая запись src/parser/test_demo.dem загружается отдельно из репозитория автора, не распространяется в ITER. Проверена версия Python demoparser2 0.42.2.
 - [OpenDota](https://api.opendota.com/api) — внешний API по условиям сервиса. Публичные ответы и реальные реплеи не входят в репозиторий. Имена игр и товарные знаки принадлежат правообладателям. Проект не аффилирован с Valve.
 - [Frontend App Builder](https://github.com/openai/plugins/tree/main/plugins/build-web-apps/skills/frontend-app-builder) сохранён как инструкция для разработки по просьбе владельца. Условия исходного репозитория OpenAI. Скриншоты Rocketbank использованы как визуальный ориентир и не распространяются.
+
+Для второй итерации главной страницы OpenAI ImageGen создал оригинальный курсор public/pointer.webp и три графические концепции в docs. Снимки страниц и карточка игрока в docs получены из браузера с учебными данными.

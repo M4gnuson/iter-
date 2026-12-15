@@ -33,7 +33,14 @@ export type Plan = Axis & {
   result: number | null;
   status: string;
 };
+export type Note = {
+  success: string;
+  challenge: string;
+  focus: string;
+  rating: number | null;
+};
 export type State = {
+  notes: Record<string, Note>;
   demo: boolean;
   account: null | { uid: string; name: string };
   name: string;

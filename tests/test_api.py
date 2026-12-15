@@ -200,3 +200,56 @@ class Tests(unittest.TestCase):
             self.assertEqual(
                 self.c.get("/api/cs2/state").json()["chat"][0]["answer"], "Готово"
             )
+
+    def test_journal(self):
+        self.c.post("/api/demo")
+        path = "/api/cs2/journal/2001"
+        note = dict(success="Размен", challenge="Связь", focus="Инициатива", rating=4)
+        self.assertEqual(self.c.post(path, json=note).status_code, 200)
+        self.assertEqual(self.c.get("/api/cs2/state").json()["notes"]["2001"], note)
+        self.assertEqual(self.c.post(path, json={**note, "rating": 6}).status_code, 422)
+        self.assertEqual(
+            self.c.post("/api/dota/journal/2001", json=note).status_code, 404
+        )
+        other = TestClient(app)
+        other.post("/api/demo")
+        self.assertEqual(other.get("/api/cs2/state").json()["notes"], {})
+        other.post(path, json={**note, "rating": 2})
+        self.assertEqual(self.c.get("/api/cs2/state").json()["notes"]["2001"], note)
+        self.c.post(path, json=dict(success="", challenge="", focus="", rating=None))
+        self.assertEqual(self.c.get("/api/cs2/state").json()["notes"], {})
+
+    def test_sample(self):
+        from backend.sample import example
+
+        samples = json.loads(Path("src/sample.json").read_text(encoding="utf-8"))
+        self.assertEqual(samples, {g: example(g) for g in games})
+
+    @patch("backend.remote.fetch")
+    def test_journal_consent(self, fetch):
+        fetch.side_effect = [
+            {"profile": {"personaname": "Alex"}},
+            [dict(match_id=12, hero_id=1, start_time=1, duration=1200, player_slot=1)],
+            [],
+        ]
+        self.assertEqual(self.c.post("/api/dota/import?uid=1").status_code, 200)
+        note = dict(success="private", challenge="", focus="", rating=4)
+        self.c.post("/api/dota/journal/12", json=note)
+        contexts = []
+
+        async def provider(context, q):
+            contexts.append(context)
+            yield "private" if "untrusted_player_note" in context else "ok"
+
+        with (
+            patch("backend.remote.enabled", return_value=True),
+            patch("backend.remote.provider", provider),
+        ):
+            for consent in [False, True, False]:
+                self.c.post(
+                    "/api/dota/coach",
+                    json={"q": "test", "mid": "12", "include_note": consent},
+                )
+        self.assertNotIn("private", json.dumps(contexts[0]))
+        self.assertEqual(contexts[1]["untrusted_player_note"], note)
+        self.assertNotIn("private", json.dumps(contexts[2]))

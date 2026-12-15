@@ -478,3 +478,117 @@ progress {
 .print text {
   font-size: 14px;
 }
+.passport {
+  display: grid;
+  grid-template-columns: 1.75fr 1fr;
+  gap: 3vw;
+  align-items: start;
+}
+.passport canvas {
+  width: 100%;
+  display: block;
+  box-shadow: 0 10px 24px #e37f9322;
+  border-radius: 20px;
+  animation: open 0.45s ease;
+}
+.pass-actions {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-top: 24px;
+}
+.passport small {
+  font:
+    15px/1.45 "Golos Text Variable",
+    sans-serif;
+  letter-spacing: 0;
+}
+.maprate {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  padding: 18px 20px;
+  margin-bottom: 12px;
+  background: #eeeae4;
+  border-radius: 12px;
+  font-size: clamp(18px, 1.5vw, 25px);
+  letter-spacing: -0.04em;
+}
+.maprate > div,
+.maprate span {
+  grid-column: span 2;
+}
+.maprate span {
+  font-size: 14px;
+  letter-spacing: 0;
+}
+.maprate i {
+  background: #a572ef;
+}
+.journal {
+  padding: 0 20px;
+  border: 1.5px solid;
+  border-radius: 12px;
+  background: #ffe5ed;
+}
+.journal summary {
+  justify-content: flex-start;
+  border: 0;
+}
+.journal summary:after {
+  content: "+";
+  margin-left: auto;
+}
+.journal[open] summary:after {
+  content: "−";
+}
+.journal form {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.journal textarea {
+  min-height: 74px;
+  background: var(--paper);
+  margin-top: 5px;
+}
+.journal fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  gap: 8px;
+}
+.journal fieldset button {
+  width: 40px;
+  height: 40px;
+  border: 1px solid #111;
+  border-radius: 50%;
+  margin-top: 6px;
+}
+.journal fieldset [aria-pressed="true"] {
+  background: #111;
+  color: white;
+}
+.journal .pass-actions {
+  margin-top: 0;
+}
+.share input {
+  width: auto;
+  margin: 0;
+}
+@media (max-width: 900px) {
+  .passport {
+    grid-template-columns: 100%;
+  }
+  .passport canvas {
+    border-radius: 12px;
+  }
+  .maprate {
+    padding: 14px;
+  }
+  .journal {
+    padding: 0 12px;
+  }
+}

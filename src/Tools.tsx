@@ -150,6 +150,7 @@ export function Import({ game, s, reload }: Props) {
   );
 }
 export function Coach({ s, game, reload, mid }: Props & { mid?: string }) {
+  const [share, setShare] = useState(false);
   const [q, Q] = useState(""),
     [reply, R] = useState(""),
     [busy, B] = useState(false),
@@ -159,9 +160,14 @@ export function Coach({ s, game, reload, mid }: Props & { mid?: string }) {
     const c = new AbortController();
     ctrl.current = c;
     B(true);
+    setShare(false);
     R("");
     try {
-      const res = await call(game + "/coach", { q, mid: mid || "" }, c.signal);
+      const res = await call(
+        game + "/coach",
+        { q, mid: mid || "", include_note: share },
+        c.signal,
+      );
       const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
       while (true) {
         const { value, done } = await reader.read();
@@ -200,6 +206,18 @@ export function Coach({ s, game, reload, mid }: Props & { mid?: string }) {
             game === "cs2" ? "Как изменился ADR?" : "Что с моим GPM?"
           }
         />
+        {s.ai && mid && s.notes[mid] && (
+          <label className="share">
+            <input
+              type="checkbox"
+              checked={share}
+              disabled={busy}
+              onChange={(e) => setShare(e.target.checked)}
+            />{" "}
+            Приложить запись из журнала к этому вопросу. Ответ сохранится в
+            чате.
+          </label>
+        )}
         {busy ? (
           <button
             type="button"

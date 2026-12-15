@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from sqlalchemy.exc import IntegrityError
-from .db import User, Token, Account, Match, Chat, Job, Plan, Session
+from .db import User, Token, Account, Match, Chat, Job, Plan, Session, Journal
 from .engine import games, demo
 from . import jobs, remote
 
@@ -174,6 +174,9 @@ def sandbox(res: Response, s=Depends(session)):
         .limit(10)
     ]
     if expired:
+        s.query(Journal).filter(
+            Journal.match.in_(s.query(Match.id).filter(Match.user.in_(expired)))
+        ).delete(synchronize_session=False)
         for cls in (Chat, Plan, Match):
             s.query(cls).filter(cls.user.in_(expired)).delete()
         s.query(User).filter(User.id.in_(expired)).delete()
@@ -237,8 +240,15 @@ def cached_report(owner, game, snapshot):
 @app.get("/api/{g}/state")
 def state(g: Game, u=Depends(user), s=Depends(session)):
     rows = matches(s, u, g)
+    notes = dict(
+        s.query(Match.key, Journal.data)
+        .join(Journal, Journal.match == Match.id)
+        .filter(Match.user == u.id, Match.game == g)
+        .all()
+    )
     a = query(s, Account, u, g).first()
     return dict(
+        notes=notes,
         account=a.data if a else None,
         name=u.name if u.password else "Демо",
         demo=not u.password,
@@ -391,7 +401,34 @@ def choose(jid: str, uid: str, u=Depends(user), s=Depends(session)):
     return update(s, u, "cs2")
 
 
+class Note(BaseModel):
+    success: str = Field(max_length=600)
+    challenge: str = Field(max_length=600)
+    focus: str = Field(max_length=600)
+    rating: int | None = Field(default=None, ge=1, le=5)
+
+
+def match_id(s, u, g, mid):
+    row = query(s, Match, u, g).filter_by(key=mid).first()
+    if not row:
+        raise HTTPException(404, "Матч не найден")
+    return row.id
+
+
+@app.post("/api/{g}/journal/{mid}")
+def write_note(g: Game, mid: str, body: Note, u=Depends(user), s=Depends(session)):
+    key = match_id(s, u, g, mid)
+    data = body.model_dump()
+    if any(data.values()):
+        s.merge(Journal(match=key, data=data))
+    else:
+        s.query(Journal).filter_by(match=key).delete()
+    s.commit()
+    return data
+
+
 class Question(BaseModel):
+    include_note: bool = False
     q: str = Field(min_length=1, max_length=800)
     mid: str = ""
 
@@ -405,7 +442,11 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
     context.update(
         game=g,
         plans=st["plans"][:3],
-        history=[dict(q=m["q"], answer=m["answer"][:600]) for m in st["chat"][-3:]],
+        history=[
+            dict(q=m["q"], answer=m["answer"][:600])
+            for m in st["chat"][-3:]
+            if not m.get("included_note")
+        ],
         matches=[
             {k: x[k] for k in ("id", "title", "metrics", "win")} for x in rows[-5:]
         ],
@@ -417,6 +458,11 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
         if row
         else None,
     )
+
+    if body.mid and not any(x["id"] == body.mid for x in rows):
+        raise HTTPException(404, "Матч не найден")
+    if body.include_note and st["ai"] and body.mid in st["notes"]:
+        context["untrusted_player_note"] = st["notes"][body.mid]
 
     async def generate():
         answer = ""
@@ -452,6 +498,16 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
             yield answer
         if answer:
             with Session.begin() as store:
-                store.add(Chat(user=u.id, game=g, data=dict(q=body.q, answer=answer)))
+                store.add(
+                    Chat(
+                        user=u.id,
+                        game=g,
+                        data=dict(
+                            q=body.q,
+                            answer=answer,
+                            included_note="untrusted_player_note" in context,
+                        ),
+                    )
+                )
 
     return StreamingResponse(generate(), media_type="text/plain")
