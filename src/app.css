@@ -457,10 +457,17 @@ progress {
   }
 }
 .stats b {
+  white-space: nowrap;
+  font-size: min(3.8vw, 25cqi, 72px);
   font-weight: 650;
   letter-spacing: -0.035em;
 }
+@media (max-width: 850px) {
+  .stats b { font-size: min(25cqi, 36px); }
+}
 .stats button {
+  container-type: inline-size;
+  min-width: 0;
   font-weight: 520;
 }
 .portrait:before {

@@ -783,7 +783,22 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                 else:
                     answer = "Недостаточно данных"
             q = body.q.lower()
-            if "проблем" in q or "тренировку" in q:
+            if (
+                row
+                and report.get("facts")
+                and (
+                    "улучшить" in q
+                    or "над чем" in q
+                    or ("тренировку" in q and not st["errors"])
+                    or not row.get("time")
+                )
+            ):
+                answer = report["summary"] + " " + report["action"]
+                if not row.get("time"):
+                    answer += (
+                        " Укажи дату игры в отчёте, чтобы учитывать матч в динамике."
+                    )
+            elif "проблем" in q or "тренировку" in q:
                 if st["errors"]:
                     finding = st["errors"][0]
                     answer = f"Главное отклонение — {finding['key']}. Медиана {finding['before']} → {finding['now']}. Порог {finding['threshold']}. {finding['exercise']}"

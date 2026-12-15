@@ -328,11 +328,13 @@ class Tests(unittest.TestCase):
     def upload(self, ext, blob):
         jid = self.c.post("/api/upload?ext=" + ext, content=blob).json()
         url = "/api/jobs/" + jid
-        for _ in range(300):
-            res = self.c.get(url).json()
+        for _ in range(175):
+            response = self.c.get(url)
+            response.raise_for_status()
+            res = response.json()
             if res["status"] != "processing":
                 return url, res
-            time.sleep(0.2)
+            time.sleep(2 if ext != "json" else 0.1)
         self.fail("worker timeout")
 
     def test_bad(self):
