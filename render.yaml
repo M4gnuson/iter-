@@ -1,21 +1,15 @@
 services:
   - type: web
-    name: iter-api
-    runtime: python
+    name: iter
+    runtime: docker
     plan: free
-    buildCommand: pip install -r requirements.txt
-    startCommand: python -m uvicorn backend.main:app --host 0.0.0.0 --port $PORT --no-access-log
-    healthCheckPath: /openapi.json
+    healthCheckPath: /ready
     envVars:
-      - key: PYTHON_VERSION
-        value: 3.12.14
       - key: PRODUCTION
         value: "1"
       - key: CROSS_SITE
-        value: "1"
+        value: "0"
       - key: CLI_ONLY
         value: "1"
       - key: DATABASE_URL
-        sync: false
-      - key: FRONTEND_URL
         sync: false

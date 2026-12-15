@@ -2,3 +2,15 @@
 !backend/
 !backend/*.py
 !requirements.txt
+!package*.json
+!tsconfig.json
+!vite.config.ts
+!index.html
+!public/
+!public/**
+!src/
+!src/**
+!alembic.ini
+!migrations/
+!migrations/**/*.py
+**/__pycache__

@@ -17,7 +17,8 @@ GUNS = set(
 def analyze(events, ends, uid, teams, starts, equip, available):
     rounds = []
     weapons = Counter()
-    for i, end in enumerate(ends):
+    for end in ends:
+        i = int(end["total_rounds_played"])
         tick = starts.get(i, end["tick"])
         side = teams.get((tick, uid))
         if side not in (2, 3):
@@ -32,6 +33,7 @@ def analyze(events, ends, uid, teams, starts, equip, available):
             for e in rows
             if e["type"] == "player_death"
             and e["attacker_team_num"] in (2, 3)
+            and e["user_team_num"] in (2, 3)
             and e["attacker_team_num"] != e["user_team_num"]
         ]
         mine = [e for e in kills if e["attacker_steamid"] == uid]
@@ -40,6 +42,7 @@ def analyze(events, ends, uid, teams, starts, equip, available):
             for e in rows
             if e["type"] == "player_hurt"
             and e["attacker_steamid"] == uid
+            and e["user_team_num"] in (2, 3)
             and e["user_team_num"] != side
         ]
         flash = [
@@ -103,7 +106,11 @@ def analyze(events, ends, uid, teams, starts, equip, available):
                 KAST=int(bool(k or a or not d or traded)),
                 traded=int(traded),
                 trades=len(
-                    {y["tick"] for x, y in trades if y["attacker_steamid"] == uid}
+                    {
+                        (y["tick"], y["user_steamid"])
+                        for x, y in trades
+                        if y["attacker_steamid"] == uid
+                    }
                 ),
                 utility=sum(
                     e["dmg_health"]
@@ -245,7 +252,7 @@ def parse(path):
         )
         hp = {}
         for e in events:
-            if e["type"] == "player_hurt":
+            if e["type"] == "player_hurt" and not e["is_warmup_period"]:
                 key = e["total_rounds_played"], e["user_steamid"]
                 e["dmg_health"] = max(
                     0, min(hp.get(key, 100) - e["health"], e["dmg_health"])

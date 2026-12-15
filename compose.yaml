@@ -4,6 +4,7 @@ services:
     ports: ["127.0.0.1:8100:8100"]
     environment:
       DATABASE_URL: postgresql://iter:local@db/iter
+      PUBLIC_URL: http://localhost:8100
     depends_on:
       db:
         condition: service_healthy

@@ -1,3 +1,4 @@
+import { Connections } from "./Connections";
 import { Passport } from "./Passport";
 import { Journal } from "./Journal";
 import { useEffect, useState } from "react";
@@ -10,6 +11,7 @@ import {
   Dumbbell,
   Sparkles,
   TrendingUp,
+  Link2,
   Settings,
   Upload,
   ArrowUpRight,
@@ -29,6 +31,7 @@ const pages = [
   "training",
   "coach",
   "progress",
+  "connections",
   "settings",
   "upload",
   "match",
@@ -42,6 +45,7 @@ const titles = [
   "Тренировки",
   "ИИ-тренер",
   "Прогресс",
+  "Подключения",
   "Настройки",
   "Импорт матчей",
   "Анализ матча",
@@ -55,6 +59,7 @@ const icons = [
   Dumbbell,
   Sparkles,
   TrendingUp,
+  Link2,
   Settings,
 ];
 export default function Workspace({
@@ -132,7 +137,7 @@ export default function Workspace({
   };
   const selected = rows.find((x) => x.id === id);
   const metric = axis || s.dna[0]?.key;
-  const plan = s.plans.find((x) => x.count < 5);
+  const plan = s.plans.find((x) => x.count < (x.length ?? 5));
   const drills = Object.keys(s.drills).filter((k) =>
     s.dna.some(
       (x) =>
@@ -223,7 +228,11 @@ export default function Workspace({
     });
   const training = (
     <div className="stack">
-      <h3>{plan ? plan.key + " · " + plan.count + "/5" : "Тренировки"}</h3>
+      <h3>
+        {plan
+          ? plan.key + " · " + plan.count + "/" + (plan.length ?? 5)
+          : "Тренировки"}
+      </h3>
       {!plan && s.plans[0] && (
         <p>
           <b>{s.plans[0].status}</b> · {s.plans[0].key} {s.plans[0].now} →{" "}
@@ -233,13 +242,15 @@ export default function Workspace({
       {plan ? (
         <>
           <p>{plan.exercise}</p>
-          <progress max="5" value={plan.count} />
+          <progress max={plan.length ?? 5} value={plan.count} />
           <p>
             База {plan.now} → цель {plan.target} · сейчас {plan.result ?? "—"}
           </p>
           <p>
-            Проверяем среднее следующих пяти матчей
-            {plan.context ? " на " + plan.context : ""} и командный вклад (
+            Проверяем среднее следующих матчей ({plan.length ?? 5})
+            {plan.context ? " на " + plan.context : ""}
+            {plan.mode ? " · режим " + plan.mode : ""}
+            {plan.lane ? " · линия " + plan.lane : ""} и командный вклад (
             {game === "cs2" ? "KAST%" : "KP%"}). До завершения оценка
             предварительная.
           </p>
@@ -291,7 +302,7 @@ export default function Workspace({
   const history = (
     <>
       {s.plans
-        .filter((p) => p.count >= 5)
+        .filter((p) => p.count >= (p.length ?? 5))
         .map((p, i) => (
           <div className="row" key={i}>
             {date(p.started)} · {p.key} · {p.now} → {p.result} (цель {p.target})
@@ -332,14 +343,22 @@ export default function Workspace({
         </div>
         <h1>{titles[pages.indexOf(page)]}</h1>
         {error && <p role="alert">{error}</p>}
-        {page === "upload" ? (
+        {page === "connections" ? (
+          <Connections
+            key="hub"
+            demo={s.demo}
+            manage={false}
+            welcome={id === "welcome"}
+            reload={load}
+          />
+        ) : page === "upload" ? (
           <Import game={game} s={s} reload={load} />
         ) : page === "settings" ? (
           <div className="stack">
             <p>
               {s.name} · Аналитика v{s.version}
             </p>
-            <a href={url + "upload"}>
+            <a href={url + "connections"}>
               Игровой аккаунт · {s.account?.name || "Подключение"}{" "}
               <ArrowUpRight size="1em" />
             </a>
@@ -347,6 +366,13 @@ export default function Workspace({
             <button className="btn black" onClick={() => run(logout)}>
               Выйти
             </button>
+            <Connections
+              key="manage"
+              demo={s.demo}
+              manage
+              welcome={false}
+              reload={load}
+            />
           </div>
         ) : page === "coach" ? (
           <Coach game={game} s={s} reload={load} mid={id} />
@@ -430,10 +456,10 @@ export default function Workspace({
                       {x.key} · {x.before} → {x.now}
                     </h3>
                     <p>
-                      {x.sign === 1 ? "Снижение" : "Рост"} более чем на 8% по
-                      сравнению с предыдущей серией. Матчей — {2 * x.n}.
-                      Уверенность {x.confidence}. Карта, герой и роль могли
-                      измениться.
+                      {x.sign === 1 ? "Снижение" : "Рост"} медианы превысил
+                      порог {x.threshold}. {x.context || "Все карты или герои"}.
+                      Матчей — {2 * x.n}. Уверенность {x.confidence}. Карта,
+                      герой и роль могли измениться.
                     </p>
                     <p>{x.exercise}</p>
                     {x.examples.map((mid) => (

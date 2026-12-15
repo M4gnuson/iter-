@@ -26,6 +26,9 @@ export type Axis = {
 };
 export type Plan = Axis & {
   context?: string;
+  length?: number;
+  mode?: string;
+  lane?: number;
   started: number;
   target: number;
   count: number;
@@ -51,18 +54,25 @@ export type State = {
     exercise: string;
     examples: string[];
     confidence: string;
+    threshold: number;
+    context?: string;
   })[];
   drills: Record<string, string>;
   plans: Plan[];
   ai: boolean;
-  chat: { q: string; answer: string }[];
+  chat: { q: string; answer: string; mid?: string }[];
 };
 export const base = (import.meta.env.VITE_API_URL || "") + "/api/";
 export const headers = (): Record<string, string> =>
   sessionStorage.iter ? { Authorization: "Bearer " + sessionStorage.iter } : {};
-export async function call(path: string, body?: object, signal?: AbortSignal) {
+export async function call(
+  path: string,
+  body?: object,
+  signal?: AbortSignal,
+  method?: string,
+) {
   const r = await fetch(base + path, {
-    method: body ? "POST" : "GET",
+    method: method || (body ? "POST" : "GET"),
     headers: { ...headers(), "Content-Type": "application/json" },
     credentials: "include",
     body: JSON.stringify(body),
@@ -80,8 +90,8 @@ export async function call(path: string, body?: object, signal?: AbortSignal) {
   }
   return r;
 }
-export async function api(path: string, body?: object) {
-  return (await call(path, body)).json();
+export async function api(path: string, body?: object, method?: string) {
+  return (await call(path, body, undefined, method)).json();
 }
 export const date = (time: number) =>
   new Date(time * 1000).toLocaleDateString("ru", {

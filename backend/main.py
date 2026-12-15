@@ -12,10 +12,27 @@ from argon2.exceptions import VerificationError
 from sqlalchemy.exc import IntegrityError
 from .db import User, Token, Account, Match, Chat, Job, Plan, Session, Journal
 from .engine import games, demo
-from . import jobs, remote
+from . import jobs, remote, steam, connections
+from .db import Steam
+from fastapi.exceptions import RequestValidationError
 
+import logging
+
+for logger in ("httpx", "httpcore"):
+    logging.getLogger(logger).setLevel(logging.WARNING)
 app = FastAPI()
-origin = os.getenv("FRONTEND_URL", "http://localhost:3000")
+origin = (
+    os.getenv("PUBLIC_URL")
+    or os.getenv("RENDER_EXTERNAL_URL")
+    or os.getenv("FRONTEND_URL", "http://localhost:3000")
+).rstrip("/")
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(req, exc):
+    return JSONResponse({"detail": "Проверь формат полей"}, 422)
+
+
 limits = {}
 
 
@@ -26,12 +43,25 @@ async def guard(req: Request, call):
         res = await call(req)
         res.headers["X-Content-Type-Options"] = "nosniff"
         res.headers["Content-Security-Policy"] = (
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'"
-            if path == "/"
+            "default-src 'self'; img-src 'self' https://avatars.steamstatic.com https://avatars.akamai.steamstatic.com; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+            if path in ("/", "/index.html")
             else "default-src 'self'"
         )
         return res
-    cap = 520 * 1024**2 if path == "/api/upload" else 16384
+    if (
+        steam.PROD
+        and path != "/api/connect/import"
+        and req.method == "POST"
+        and req.headers.get("origin") != origin
+    ):
+        return JSONResponse({}, 403)
+    cap = (
+        520 * 1024**2
+        if path == "/api/upload"
+        else 4 * 1024**2
+        if path == "/api/connect/import"
+        else 16384
+    )
     size = req.headers.get("content-length", "0")
     if not size.isdecimal() or int(size) > cap:
         return JSONResponse({"detail": "Превышен размер файла"}, 413)
@@ -45,7 +75,10 @@ async def guard(req: Request, call):
         req.method == "POST"
         and req.headers.get("origin")
         and req.headers["origin"] != origin
-        and req.headers.get("origin").split("://")[-1] != req.headers.get("host")
+        and (
+            steam.PROD
+            or req.headers.get("origin").split("://")[-1] != req.headers.get("host")
+        )
     ):
         return JSONResponse({}, 403)
     if (
@@ -60,12 +93,27 @@ async def guard(req: Request, call):
         path
         if path in ["/api/login", "/api/signup", "/api/demo", "/api/upload"]
         or path.endswith("/coach")
+        or (
+            not path.endswith("/state")
+            and path.startswith(
+                (
+                    "/api/connections/",
+                    "/api/steam/",
+                    "/api/connect/",
+                    "/api/account/",
+                    "/api/dota/",
+                    "/api/model",
+                )
+            )
+        )
         else "*",
     )
     if limits.get(key, [0])[0] != minute:
         limits[key] = [minute, 0]
     limits[key][1] += 1
-    if limits[key][1] > (150 if key[1] == "*" else 12):
+    if limits[key][1] > (
+        150 if key[1] == "*" else 40 if path == "/api/connections/dota" else 12
+    ):
         return JSONResponse({"detail": "Слишком часто. Подожди минуту."}, 429)
     res = await call(req)
     res.headers.update(
@@ -170,7 +218,11 @@ def sandbox(res: Response, s=Depends(session)):
     expired = [
         row.id
         for row in s.query(User.id)
-        .filter(User.password.is_(None), ~User.id.in_(s.query(Token.user)))
+        .filter(
+            User.password.is_(None),
+            User.name.like("demo-%"),
+            ~User.id.in_(s.query(Token.user)),
+        )
         .limit(10)
     ]
     if expired:
@@ -212,15 +264,20 @@ def save(s, u, g, row):
 def update(s, u, g):
     rows = matches(s, u, g)
     for plan in query(s, Plan, u, g):
-        if plan.data["count"] < 5 or plan.data["status"].startswith("Предварительно"):
+        if plan.data["count"] < plan.data.get("length", 5) or plan.data[
+            "status"
+        ].startswith("Предварительно"):
             plan.data = games[g].progress(plan.data, rows)
     s.commit()
     return {"count": len(rows)}
 
 
 def bind(s, u, g, uid, name):
-    if not u.password:
+    if u.demo:
         raise HTTPException(403, "Импорт доступен в личном аккаунте")
+    link = s.query(Steam).filter_by(user=u.id).first()
+    if link and uid != (link.id if g == "cs2" else steam.account(link.id)):
+        raise HTTPException(409, "ID не совпадает с подключённым Steam")
     a = query(s, Account, u, g).first()
     if a and a.data["uid"] != uid:
         raise HTTPException(
@@ -229,7 +286,7 @@ def bind(s, u, g, uid, name):
     if not a:
         a = Account(user=u.id, game=g)
         s.add(a)
-    a.data = dict(uid=uid, name=name)
+    a.data = dict(uid=uid, name=name, synced=int(time.time()))
 
 
 @lru_cache(maxsize=64)
@@ -250,25 +307,36 @@ def state(g: Game, u=Depends(user), s=Depends(session)):
     return dict(
         notes=notes,
         account=a.data if a else None,
-        name=u.name if u.password else "Демо",
-        demo=not u.password,
+        name="Демо"
+        if u.demo
+        else (
+            u.name
+            if u.password
+            else s.query(Steam).filter_by(user=u.id).one().profile["name"]
+        ),
+        demo=u.demo,
         rows=rows,
         plans=[x.data for x in query(s, Plan, u, g).order_by(Plan.created.desc())],
         chat=[
             x.data for x in query(s, Chat, u, g).order_by(Chat.created.desc()).limit(30)
         ][::-1],
-        ai=remote.enabled() and bool(u.password),
+        ai=remote.enabled() and not u.demo,
         **cached_report(
             u.id,
             g,
-            json.dumps([{k: r[k] for k in ("id", "title", "metrics")} for r in rows]),
+            json.dumps(
+                [
+                    {k: r.get(k) for k in ("id", "title", "metrics", "mode", "lane")}
+                    for r in rows
+                ]
+            ),
         ),
     )
 
 
 @app.post("/api/{g}/next")
 def more(g: Game, u=Depends(user), s=Depends(session)):
-    if u.password:
+    if not u.demo:
         raise HTTPException(403)
     rows = matches(s, u, g)
     save(s, u, g, demo(g, len(rows), rows[-1]["time"] + 86400))
@@ -277,7 +345,7 @@ def more(g: Game, u=Depends(user), s=Depends(session)):
 
 @app.post("/api/{g}/plan")
 def start(g: Game, key: str, u=Depends(user), s=Depends(session)):
-    if any(p.data["count"] < 5 for p in query(s, Plan, u, g)):
+    if any(p.data["count"] < p.data.get("length", 5) for p in query(s, Plan, u, g)):
         raise HTTPException(409, "Сначала заверши активную тренировку.")
     try:
         p = games[g].start(matches(s, u, g), key, int(time.time()))
@@ -290,7 +358,7 @@ def start(g: Game, key: str, u=Depends(user), s=Depends(session)):
 
 @app.post("/api/dota/import")
 def dota_import(uid: str, u=Depends(user), s=Depends(session)):
-    if not u.password:
+    if u.demo:
         raise HTTPException(403)
     if not uid.isdecimal() or len(uid) > 17:
         raise HTTPException(400, "Проверь ID")
@@ -309,7 +377,7 @@ def dota_import(uid: str, u=Depends(user), s=Depends(session)):
 @app.post("/api/dota/detail")
 def details(mid: str, u=Depends(user), s=Depends(session)):
     row = query(s, Match, u, "dota").filter_by(key=mid).first()
-    if not u.password or not row:
+    if u.demo or not row:
         raise HTTPException(404)
     row.data = dict(
         remote.detailed(query(s, Account, u, "dota").one().data["uid"], row.data),
@@ -325,7 +393,7 @@ async def upload(
     u=Depends(user),
     s=Depends(session),
 ):
-    if not u.password:
+    if u.demo:
         raise HTTPException(403)
     if ext != "json" and os.getenv("CLI_ONLY") == "1":
         raise HTTPException(413, "На этом сервере доступен только импорт JSON из CLI")
@@ -495,6 +563,57 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                     )
                 else:
                     answer = "Недостаточно данных"
+            q = body.q.lower()
+            if "проблем" in q or "тренировку" in q:
+                if st["errors"]:
+                    finding = st["errors"][0]
+                    answer = f"Главное отклонение — {finding['key']}. Медиана {finding['before']} → {finding['now']}. Порог {finding['threshold']}. {finding['exercise']}"
+                else:
+                    answer = "Нет подтверждённого повторяющегося отклонения. Нужно минимум шесть сопоставимых игр."
+            elif "прошлую" in q:
+                p = next(
+                    (x for x in st["plans"] if x["count"] >= x.get("length", 5)), None
+                )
+                answer = (
+                    f"{p['key']} · {p['now']} → {p['result']}. {p['status']}. Причинная связь с тренировкой не доказана."
+                    if p
+                    else "Пока нет завершённых тренировок."
+                )
+            elif "период" in q or "улучш" in q or "dna" in q:
+                axes = [
+                    x
+                    for x in st["dna"]
+                    if x["n"] >= 3
+                    and x["before"] is not None
+                    and ("улучш" not in q or (x["now"] - x["before"]) * x["sign"] > 0)
+                ]
+                answer = (
+                    "\n".join(
+                        f"{x['key']} · {x['before']} → {x['now']} (по {x['n']} игр)"
+                        for x in axes
+                    )
+                    or "Нет подходящих изменений или недостаточно данных."
+                )
+            elif row and "разбери" in q:
+                answer = (
+                    row["title"]
+                    + " · "
+                    + ", ".join(
+                        f"{k} {v}"
+                        for k, v in row["metrics"].items()
+                        if v is not None and k in games[g].keys
+                    )
+                )
+                if row.get("rounds"):
+                    best = max(
+                        row["rounds"],
+                        key=lambda r: (
+                            float(r.get("K", 0))
+                            if isinstance(r.get("K"), (int, float))
+                            else 0
+                        ),
+                    )
+                    answer += f". Максимум K — раунд {best.get('round', '—')} ({best.get('K', '—')})."
             yield answer
         if answer:
             with Session.begin() as store:
@@ -505,9 +624,13 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                         data=dict(
                             q=body.q,
                             answer=answer,
+                            mid=row["id"] if row else None,
                             included_note="untrusted_player_note" in context,
                         ),
                     )
                 )
 
     return StreamingResponse(generate(), media_type="text/plain")
+
+
+connections.install(app)

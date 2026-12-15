@@ -1,9 +1,9 @@
 # ITER
 Every game is an iteration.
 
-Персональные разборы CS2 и Dota 2. Сравни свои последние матчи с предыдущими, выбери одну цель и проверь её через пять игр. В демо можно пройти весь цикл без Steam, ключей и регистрации.
+Персональные разборы CS2 и Dota 2. Сравни свои последние матчи с предыдущими, выбери одну цель и проверь её через 4–7 подходящих игр. В демо можно пройти весь цикл без Steam, ключей и регистрации.
 
-[Главная](docs/view1440.webp) · [Мобильный экран](docs/view390.webp) · [Профиль](docs/profile1440.webp) · [Проверки и ограничения](PROGRESS.md)
+[Вход](docs/login1440.webp) · [Подключения](docs/hub1440.webp) · [Главная](docs/view1440.webp) · [Мобильный экран](docs/view390.webp) · [Профиль](docs/profile1440.webp) · [Проверки и ограничения](PROGRESS.md)
 
 ![Обзор ITER в учебном режиме](docs/dash1440.webp)
 
@@ -17,6 +17,7 @@ Linux или Codex Cloud
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
+python -m alembic upgrade head
 npm ci
 npm run build
 python -m uvicorn backend.serve:app --port 3000 --no-access-log
@@ -27,12 +28,13 @@ Windows PowerShell
 ```powershell
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m alembic upgrade head
 npm.cmd ci
 npm.cmd run build
 .venv\Scripts\python.exe -m uvicorn backend.serve:app --port 3000 --no-access-log
 ```
 
-Открой http://localhost:3000/ и выбери «Смотреть демо». В разделе «Тренировки» начни программу и добавь пять демо-матчей. Каждое открытие демо с главной создаёт отдельную учебную сессию. Для разработки вместо последней команды запусти API через `python -m uvicorn backend.main:app --port 8100 --reload --no-access-log`, в другом терминале — `npm run dev -- --port 3000`. Для PostgreSQL можно заменить команду API на `docker compose up --build`. Таблицы создаются при запуске. Для обновлений схемы потребуется миграция.
+Открой http://localhost:3000/ и выбери «Смотреть демо». В разделе «Тренировки» начни программу и добавь пять демо-матчей. Каждое открытие демо с главной создаёт отдельную учебную сессию. Для разработки вместо последней команды запусти API через `python -m uvicorn backend.main:app --port 8100 --reload --no-access-log`, в другом терминале — `npm run dev -- --port 3000`. Для PostgreSQL можно заменить команду API на `docker compose up --build`. Контейнер сам применит миграции и отдаст сайт на http://localhost:8100/.
 
 ## Импорт
 
@@ -48,11 +50,22 @@ npm.cmd run build
 
 В «Профиле» выбери «Скачать PNG», чтобы сохранить [паспорт игрока](docs/passport.webp) размером 1200 × 750. У каждой игры свой набор показателей. Проверь имя на карточке перед публикацией.
 
-## Публикация
+## Подключения
 
-- Создай бесплатную PostgreSQL в Neon с TLS. Передай строку подключения DATABASE_URL на Render через секреты. В репозитории есть render.yaml для Python Web Service. FRONTEND_URL должен содержать origin GitHub Pages без пути, например https://m4gnuson.github.io. Включи PRODUCTION=1 и CROSS_SITE=1 для двух разных сайтов. На малом инстансе оставь CLI_ONLY=1. Проверь доступность free-планов и лимиты перед запуском. Сон сервера может замедлить первый запрос.
-- В GitHub Settings → Pages выбери GitHub Actions. В Settings → Secrets and variables → Actions → Variables задай VITE_API_URL равным HTTPS-адресу Render без /api и завершающего слеша. После переноса в main workflow проверит приложение и опубликует dist. Vite использует относительный base, навигация кабинета — через hash. Pages обслуживает только клиент. Для демо и реального кабинета нужен API.
-- Ключи моделей хранятся только в окружении API. Groq использует GROQ_API_KEY, LLM_BASE_URL=https://api.groq.com/openai/v1 и LLM_MODEL=openai/gpt-oss-20b. Если эта модель недоступна на аккаунте, укажи доступную. Для совместимого API задай LLM_API_KEY и замени URL и модель. Для Ollama задай LLM_PROVIDER=ollama, LLM_BASE_URL=http://localhost:11434/v1 и имя установленной модели. Демо всегда использует правила.
-- Для личной ссылки в Cloud включи HTTP Previews на порту 3000 и выбери Apply to this chat. Сервер должен слушать 0.0.0.0. Если прокси меняет Host, укажи FRONTEND_URL равным origin превью и перезапусти приложение.
+Вход через Steam открывает [официальный OpenID](https://partner.steamgames.com/doc/features/auth). Для уже существующей учётной записи сначала войди локально, затем открой «Подключения → Привязать Steam». Вход без привязки создаёт отдельную учётную запись. Игроки из прежних ручных импортов должны совпадать с подтверждённым ID. Объединения аккаунтов нет. Чтобы отвязать Steam или удалить учётную запись, задай пароль **ITER** через «Настройки» в течение 10 минут после входа. Удаление необратимо.
+
+- В «Подключениях» раскрой Dota 2, включи открытую историю в настройках игры и выбери глубину. Шаг 20, максимум 500 за проход. «Обновить» идёт от новых к старым до страницы с уже известным матчем. Для заполнения пробелов повтори полный проход. После нового входа через Steam подключённая Dota обновляется автоматически. Остановка прерывает клиентскую очередь, уже отправленная страница может завершиться.
+- Для CS2 возьми Game Authentication Code и последний Match Sharing Code на [странице Steam](https://help.steampowered.com/en/wizard/HelpWithGameIssue/?appid=730&issueid=128). Нужны серверные STEAM_API_KEY и STEAM_ENCRYPTION_KEY. «Проверить новые коды» по очереди запрашивает до пяти следующих кодов, затем сохраняет курсор. Если нашлось пять, повтори через 30 секунд. Счётчик обнаружений независим от импортов. Для отчёта загрузи DEM или JSON. Для отзыва разрешения также отзови код в Steam.
+- ITER Connect запускается командой `python connect.py` с Tkinter (в Windows входит в стандартный установщик Python). Выбери доверенные файлы и каталог. Результаты можно импортировать на сайте. Для прямой отправки одного JSON получи код в «Настройки → ITER Connect» после привязки Steam. В программе укажи точный HTTPS origin своего сервиса, вставь код и выбери JSON. Сборка Windows доступна через Actions → ITER Connect → Run workflow → Artifacts. Сборка без подписи, требует проверки на Windows.
+
+## Миграции и размещение
+
+1. До обновления останови запись. Для SQLite при остановленном сервере скопируй iter.db и сопутствующие WAL-файлы или выполни `sqlite3 iter.db ".backup iter-before.db"`. Для PostgreSQL сделай приватный `pg_dump -Fc -f before.dump` с параметрами подключения через PGHOST, PGDATABASE, PGUSER и защищённый pgpass. Проверь восстановление в отдельную базу. Не коммить копии. Храни отдельно резервный ключ шифрования.
+2. Выполни `python -m alembic upgrade head` и `python -m alembic current` (002). 001 создаёт пустую схему или принимает существующие таблицы MVP с проверкой имён колонок. 002 добавляет Steam и одноразовые запросы. Автоматического удаления таблиц при откате нет. Для отката восстанови копию в отдельную БД и переключи код и подключение согласованно.
+3. Для основного пилота выбрана схема B. Создай проект на [Neon Free](https://neon.com/pricing), скопируй прямую PostgreSQL connection string с TLS. В [Render](https://render.com/docs/free) создай Blueprint из ветки с этим кодом или после слияния в main, проверь plan free и укажи DATABASE_URL в секретах. Если имя iter занято, выбери уникальное. Dockerfile собирает React, запускает миграции и FastAPI на PORT. Подключать отдельный диск, cron или платную БД Render не нужно. Данные в SQLite на Render пропадут при перезапуске.
+4. Оставь PRODUCTION=1, CROSS_SITE=0, CLI_ONLY=1. PUBLIC_URL по умолчанию RENDER_EXTERNAL_URL. Для своего домена задай HTTPS origin без пути. OpenID realm — этот адрес с /, callback — /api/steam/callback с одноразовым state. Используй один канонический домен. SteamID доступен без Web API key. Для имени, аватара и поиска кодов настрой [STEAM_API_KEY](https://steamcommunity.com/dev/apikey). Сгенерируй один постоянный STEAM_ENCRYPTION_KEY через `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Храни только в секретах. Смена ключа требует повторного подключения кодов.
+5. Необязательно задай GROQ_API_KEY, LLM_BASE_URL=https://api.groq.com/openai/v1 и LLM_MODEL=openai/gpt-oss-20b. Сверь [лимиты аккаунта](https://console.groq.com/docs/rate-limits). Проверь каталог в настройках и отправь реальный вопрос в личном кабинете. Демо использует правила.
+6. После deploy проверь /health, /ready и /, открой демо и обе игры. В отдельном окне пройди Steam, сверь SteamID64, проверь синхронизацию, отзыв сессии, отвязку на тестовой учётной записи. Сверь лимиты в кабинетах до подтверждения. При проверке документации Render Free указывал 750 часов на workspace в месяц, сон после 15 минут простоя и временный диск. У Neon учитываются вычисления, хранилище и исходящий трафик. На малом сервере не включай загрузку DEM.
+7. Вариант A для отдельного показа. [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) на Free требует публичный репозиторий. Settings → Pages → GitHub Actions. Укажи переменную Actions VITE_API_URL с HTTPS origin отдельного API без /api, в нём CROSS_SITE=1 и PUBLIC_URL равным origin Pages без пути, например https://m4gnuson.github.io. После push в main workflow публикует dist с относительным base и hash-маршрутами. Лендинг работает статически, для демо-кабинета нужен API. В таком режиме Steam отключён, Bearer живёт в sessionStorage. Не меняй ради Pages настройки основного одноимённого сервиса. Для полноценной авторизации используй схему B.
 
 Подробнее в [архитектуре](ARCHITECTURE.md), [методике](ANALYTICS.md), [модели угроз](SECURITY.md) и [инструкции тестирования](CONTRIBUTING.md).

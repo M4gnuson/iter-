@@ -15,7 +15,7 @@ load_dotenv()
 url = os.getenv("DATABASE_URL") or "sqlite:///iter.db"
 if url.startswith(("postgres://", "postgresql://")):
     url = "postgresql+psycopg://" + url.split("://", 1)[1]
-db = create_engine(url, pool_pre_ping=True)
+db = create_engine(url, pool_pre_ping=True, hide_parameters=True)
 Session = sessionmaker(db, expire_on_commit=False)
 Base = declarative_base()
 
@@ -33,6 +33,10 @@ class User(Base):
     id = pk()
     name = Column(String, unique=True)
     password = Column(String)
+
+    @property
+    def demo(self):
+        return self.password is None and self.name.startswith("demo-")
 
 
 class Token(Base):
@@ -81,4 +85,20 @@ class Journal(Base):
     data = Column(JSON, nullable=False)
 
 
-Base.metadata.create_all(db)
+class Steam(Base):
+    __tablename__ = "steam"
+    id = Column(String, primary_key=True)
+    user = Column(String, ForeignKey("users.id"), unique=True, nullable=False)
+    profile = Column(JSON)
+    codes = Column(String)
+    history = Column(JSON)
+    checked = Column(Integer)
+
+
+class Challenge(Base):
+    __tablename__ = "challenges"
+    id = pk()
+    expires = Column(Integer, index=True)
+    binding = Column(String)
+    session = Column(String)
+    purpose = Column(String)

@@ -1,7 +1,9 @@
+import { SteamButton } from "./Connections";
 import "@fontsource-variable/manrope";
 import "@fontsource-variable/golos-text";
 import "./style.css";
 import "./app.css";
+import "./connect.css";
 import { createRoot } from "react-dom/client";
 import { lazy, Suspense, useState, useEffect } from "react";
 import { Landing } from "./Landing";
@@ -12,7 +14,15 @@ function Auth({ mode }: { mode: string }) {
   const demo = mode === "demo",
     register = mode === "signup";
   const [busy, B] = useState(false),
-    [error, E] = useState("");
+    [error, E] = useState(
+      location.hash.startsWith("#/login/steam/")
+        ? location.hash.endsWith("409")
+          ? "Конфликт аккаунтов. Проверь привязки и ID ранее импортированных игр."
+          : location.hash.endsWith("503")
+            ? "Steam временно недоступен."
+            : "Вход отменён или подтверждение устарело. Повтори вход."
+        : "",
+    );
   async function enter(data?: FormData) {
     B(true);
     E("");
@@ -33,55 +43,67 @@ function Auth({ mode }: { mode: string }) {
     if (demo) void enter();
   }, []);
   return (
-    <div className="auth wrap">
-      <Logo />
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          enter(new FormData(e.currentTarget));
-        }}
-      >
-        <h2>{demo ? "Демо" : register ? "Регистрация" : "Вход"}</h2>
-        {!demo && (
-          <>
-            <label>
-              Логин
-              <input
-                name="name"
-                required
-                pattern="[a-zA-Z0-9_@.\-]{3,48}"
-                placeholder="От 3 символов, латиница"
-                autoComplete="username"
-              />
-            </label>
-            <label>
-              Пароль
-              <input
-                name="password"
-                type="password"
-                autoComplete={register ? "new-password" : "current-password"}
-                required
-                minLength={10}
-                maxLength={128}
-                placeholder="Не меньше 10 символов"
-              />
-            </label>
-          </>
-        )}
-        {error && <p role="alert">{error}</p>}
-        <button className="btn hot" disabled={busy}>
-          {busy
-            ? "Загружаем…"
-            : demo
-              ? "Повторить"
-              : register
-                ? "Создать аккаунт"
-                : "Войти"}
-        </button>
-        <a href={register ? "#/login" : "#/signup"}>
-          {register ? "Уже есть аккаунт? Войти" : "Создать аккаунт"}
-        </a>
-      </form>
+    <div className="signin">
+      <div className="auth wrap">
+        <Logo />
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            enter(new FormData(e.currentTarget));
+          }}
+        >
+          <h2>
+            {demo ? "Демо" : register ? "Регистрация" : "Вход в ITER"}
+            <em>.</em>
+          </h2>
+          {!demo && (
+            <>
+              <SteamButton />
+              <small className="or">или</small>
+            </>
+          )}
+          {!demo && (
+            <>
+              <label>
+                Логин
+                <input
+                  name="name"
+                  required
+                  pattern="[a-zA-Z0-9_@.\-]{3,48}"
+                  placeholder="От 3 символов, латиница"
+                  autoComplete="username"
+                />
+              </label>
+              <label>
+                Пароль
+                <input
+                  name="password"
+                  type="password"
+                  autoComplete={register ? "new-password" : "current-password"}
+                  required
+                  minLength={10}
+                  maxLength={128}
+                  placeholder="Не меньше 10 символов"
+                />
+              </label>
+            </>
+          )}
+          {error && <p role="alert">{error}</p>}
+          <button className="btn hot" disabled={busy}>
+            {busy
+              ? "Загружаем…"
+              : demo
+                ? "Повторить"
+                : register
+                  ? "Создать аккаунт"
+                  : "Войти"}
+          </button>
+          <a href={register ? "#/login" : "#/signup"}>
+            {register ? "Уже есть аккаунт? Войти" : "Создать аккаунт"}
+          </a>
+        </form>
+        {!demo && <img src="./key.webp" className="auth-key" alt="" />}
+      </div>
     </div>
   );
 }

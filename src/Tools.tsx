@@ -190,6 +190,21 @@ export function Coach({ s, game, reload, mid }: Props & { mid?: string }) {
           : "Алгоритмический режим · без нейросети. Укажи название метрики или получи основной вывод."}
       </p>
       {mid && <small>МАТЧ #{mid.slice(0, 10)}</small>}
+      <div className="prompts">
+        {[
+          "Разбери матч",
+          "Найди главную проблему",
+          "Объясни Player DNA",
+          "Сравни периоды",
+          "Подбери тренировку",
+          "Оцени прошлую программу",
+          "Что улучшилось?",
+        ].map((t) => (
+          <button key={t} onClick={() => Q(t)}>
+            {t}
+          </button>
+        ))}
+      </div>
       <form
         className="stack"
         onSubmit={(e) => {
@@ -237,6 +252,11 @@ export function Coach({ s, game, reload, mid }: Props & { mid?: string }) {
         <div className="message" key={i}>
           <b>{c.q}</b>
           <p>{c.answer}</p>
+          {c.mid && (
+            <a href={"#/app/" + game + "/match/" + c.mid}>
+              Отчёт #{c.mid.slice(0, 10)} ↗
+            </a>
+          )}
         </div>
       ))}
     </div>
