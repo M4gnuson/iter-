@@ -1,3 +1,4 @@
+import { Evolution, Stories } from "./History";
 import { Connections } from "./Connections";
 import { Passport } from "./Passport";
 import { Journal } from "./Journal";
@@ -419,24 +420,14 @@ export default function Workspace({
               <>
                 {filters}
                 {trends}
-                <h3>Сравнение периодов</h3>
-                {s.dna.map((x) => {
-                  const v = show
-                      .map((r) => r.metrics[x.key])
-                      .filter((n): n is number => n != null),
-                    n = Math.min(5, Math.floor(v.length / 2));
-                  if (!n) return null;
-                  const before = avg(v.slice(-2 * n, -n)),
-                    now = avg(v.slice(-n));
-                  return (
-                    <div className="row" key={x.key}>
-                      {x.key} · {n} + {n} матчей
-                      <b className={(now - before) * x.sign > 0 ? "won" : ""}>
-                        {before} → {now}
-                      </b>
-                    </div>
-                  );
-                })}
+                <Evolution
+                  key={filter + "/" + mode}
+                  rows={show}
+                  dna={s.dna}
+                  plans={s.plans}
+                  game={game}
+                  select={match}
+                />
                 {history}
               </>
             )}
@@ -566,6 +557,11 @@ function Detail({
       <a href={url + "coach/" + r.id}>
         Спросить тренера <ArrowUpRight />
       </a>
+      <Stories
+        key={r.id + ":" + String(r.advanced)}
+        match={r}
+        game={url.includes("cs2") ? "cs2" : "dota"}
+      />
       {journal}
       <div className="metrics">
         {Object.entries(r.metrics).map(([k, v]) => (
@@ -579,7 +575,12 @@ function Detail({
         <>
           <h3>Раунды</h3>
           {r.rounds.map((x) => (
-            <div className="row" key={x.round}>
+            <div
+              className="row"
+              id={"round-" + x.round}
+              tabIndex={-1}
+              key={x.round}
+            >
               #{x.round} · {x.side} · {x.won ? "Победа" : "Поражение"}
               <b>
                 {x.K} / {x.D} / {x.A} · Урон {x.damage}

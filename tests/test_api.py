@@ -218,6 +218,27 @@ class Tests(unittest.TestCase):
         rows[-1]["metrics"]["ADR"] = 0
         self.assertNotIn("ADR", [x["key"] for x in a.report(rows)["errors"]])
 
+    def test_stories(self):
+        from backend.stories import stories
+
+        self.assertEqual(stories({}), [])
+        row = dict(
+            rounds=[dict(round=1, K=3, FK=1, won=1), dict(round=2, K=1, won=0, FD=1)]
+        )
+        events = stories(row)
+        self.assertIn("Максимум", events[0]["title"])
+        self.assertIn("1:1", events[1]["detail"])
+        self.assertEqual(
+            [
+                x["at"]
+                for x in stories(
+                    dict(gold=[25, 30, 250], items=[(90, "boots"), (130, "stick")])
+                )
+            ],
+            [90, 120],
+        )
+        self.assertEqual(self.c.get("/api/cs2/stories/other").status_code, 404)
+
     def test_auth(self):
         self.c.post("/api/logout")
         self.assertEqual(self.c.get("/api/cs2/state").status_code, 401)

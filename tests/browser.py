@@ -75,6 +75,15 @@ with sync_playwright() as pw:
             p.locator("aside").get_by_text(name, exact=True).click()
             expect(p.locator("h1")).to_have_text(name)
             check()
+            if name == "Прогресс":
+                expect(p.locator(".traces")).to_be_visible()
+                p.locator(".axes button").nth(1).click()
+                if os.getenv("SNAPS"):
+                    p.locator(".evolution").screenshot(path=f"/tmp/evolution{w}.png")
+                p.get_by_label("Сравнить периоды").select_option("custom")
+                check()
+                p.get_by_label("Сравнить периоды").select_option("30")
+                expect(p.locator(".evolution")).to_contain_text("Недостаточно данных")
             if name == "Профиль":
                 with p.expect_download() as downloaded:
                     click("Скачать PNG")
@@ -118,11 +127,14 @@ with sync_playwright() as pw:
         p.evaluate("document.fonts.ready")
         if os.getenv("SNAPS"):
             p.screenshot(path=f"/tmp/login{w}.png")
-        click("Создать аккаунт")
+        p.get_by_role("link", name="Создать аккаунт").click()
+        expect(p.locator("h2")).to_contain_text("Регистрация")
         pw1 = secrets.token_hex(12)
         p.locator("[name=name]").fill(secrets.token_hex(7))
         p.locator("[name=password]").fill(pw1)
-        click("Создать аккаунт")
+        with p.expect_response("**/api/signup") as reg:
+            p.get_by_role("button", name="Создать аккаунт").click()
+        assert reg.value.ok
         click("Подключения")
         p.wait_for_selector(".discipline")
         p.wait_for_timeout(350)
@@ -163,6 +175,12 @@ with sync_playwright() as pw:
         click("Матчи")
         p.locator(".match").first.click()
         expect(p.locator(".metrics")).to_contain_text("ADR")
+        expect(p.locator(".story")).to_be_visible()
+        p.get_by_label("Следующий эпизод").click()
+        if os.getenv("SNAPS"):
+            p.locator(".story").screenshot(path="/tmp/story.png")
+        click("К раунду ↓")
+        assert p.evaluate("document.activeElement.id.startsWith('round-')")
         click("Dota 2")
         click("Импорт матчей")
         p.locator("[name=uid]").fill("70388657")

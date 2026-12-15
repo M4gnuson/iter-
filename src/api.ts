@@ -30,6 +30,7 @@ export type Plan = Axis & {
   mode?: string;
   lane?: number;
   started: number;
+  after?: number;
   target: number;
   count: number;
   exercise: string;
@@ -45,6 +46,7 @@ export type Note = {
 export type State = {
   notes: Record<string, Note>;
   demo: boolean;
+  cli_only?: boolean;
   account: null | { uid: string; name: string };
   name: string;
   version: string;

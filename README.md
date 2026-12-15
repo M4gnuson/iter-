@@ -69,3 +69,9 @@ npm.cmd run build
 7. Вариант A для отдельного показа. [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) на Free требует публичный репозиторий. Settings → Pages → GitHub Actions. Укажи переменную Actions VITE_API_URL с HTTPS origin отдельного API без /api, в нём CROSS_SITE=1 и PUBLIC_URL равным origin Pages без пути, например https://m4gnuson.github.io. После push в main workflow публикует dist с относительным base и hash-маршрутами. Лендинг работает статически, для демо-кабинета нужен API. В таком режиме Steam отключён, Bearer живёт в sessionStorage. Не меняй ради Pages настройки основного одноимённого сервиса. Для полноценной авторизации используй схему B.
 
 Подробнее в [архитектуре](ARCHITECTURE.md), [методике](ANALYTICS.md), [модели угроз](SECURITY.md) и [инструкции тестирования](CONTRIBUTING.md).
+
+## Сравнение и разбор
+
+В разделе «Прогресс» открой [ITER Evolution](docs/evolution1440.webp). Выбери метрику, сдвинь конец периода ползунком и раскрой исходные матчи. Можно сравнить неделю, 30 дней, произвольные даты или периоды до и после начала упражнения. [Мобильный вид](docs/evolution390.webp).
+
+В отчёте с раундами CS2 или расширенными данными Dota доступна [история матча](docs/story.webp). Выбери эпизод стрелками. В CS2 ссылка «К раунду» переводит к его показателям.

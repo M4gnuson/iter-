@@ -14,6 +14,7 @@ from .db import User, Token, Account, Match, Chat, Job, Plan, Session, Journal
 from .engine import games, demo
 from . import jobs, remote, steam, connections
 from .db import Steam
+from .stories import stories
 from fastapi.exceptions import RequestValidationError
 
 import logging
@@ -294,6 +295,14 @@ def cached_report(owner, game, snapshot):
     return games[game].report(json.loads(snapshot))
 
 
+@app.get("/api/{g}/stories/{mid}")
+def highlights(g: Game, mid: str, u=Depends(user), s=Depends(session)):
+    row = query(s, Match, u, g).filter_by(key=mid).first()
+    if not row:
+        raise HTTPException(404, "Матч не найден")
+    return stories(row.data)
+
+
 @app.get("/api/{g}/state")
 def state(g: Game, u=Depends(user), s=Depends(session)):
     rows = matches(s, u, g)
@@ -315,6 +324,7 @@ def state(g: Game, u=Depends(user), s=Depends(session)):
             else s.query(Steam).filter_by(user=u.id).one().profile["name"]
         ),
         demo=u.demo,
+        cli_only=os.getenv("CLI_ONLY") == "1",
         rows=rows,
         plans=[x.data for x in query(s, Plan, u, g).order_by(Plan.created.desc())],
         chat=[
@@ -521,6 +531,7 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
         selected={
             **{k: row[k] for k in ("id", "title", "metrics", "win")},
             "rounds": row.get("rounds", [])[:12],
+            "highlights": stories(row)[:8],
             "items": row.get("items", [])[:10],
         }
         if row

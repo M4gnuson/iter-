@@ -20,6 +20,10 @@ export function Import({ game, s, reload }: Props) {
   }
   function upload(file?: File) {
     if (!file || busy) return;
+    if (s.cli_only && !file.name.toLowerCase().endsWith(".json")) {
+      M("На этом сервере доступен только JSON из ITER Connect или CLI.");
+      return;
+    }
     run(async () => {
       P({});
       const id = await send(file, (x) => M("Загрузка · " + x + "%"));
@@ -84,11 +88,13 @@ export function Import({ game, s, reload }: Props) {
             <Upload />
             <b>Перетащи реплей или выбери файл</b>
             <span>
-              .dem, .dem.gz, .dem.bz2 до 512 МБ или JSON из CLI до 4 МБ
+              {s.cli_only
+                ? "Только JSON из ITER Connect или CLI до 4 МБ"
+                : ".dem, .dem.gz, .dem.bz2 до 512 МБ или JSON до 4 МБ"}
             </span>
             <input
               type="file"
-              accept=".dem,.gz,.bz2,.json"
+              accept={s.cli_only ? ".json" : ".dem,.gz,.bz2,.json"}
               disabled={busy}
               onChange={(e) => {
                 upload(e.target.files?.[0]);
@@ -96,6 +102,7 @@ export function Import({ game, s, reload }: Props) {
               }}
             />
           </label>
+          <a href="#/app/cs2/connections">Настроить поиск матчей Steam ↗</a>
           <p>
             Первый выбор закрепляет Steam ID за профилем. Добавляй матчи по
             порядку от старых к новым.
