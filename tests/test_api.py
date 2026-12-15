@@ -9,6 +9,10 @@ os.environ.update(
     PRODUCTION="0",
     CLI_ONLY="0",
 )
+from alembic.config import Config
+from alembic import command
+
+command.upgrade(Config("alembic.ini"), "head")
 from fastapi.testclient import TestClient
 from backend.main import app, limits
 from backend.engine import demo, dota, games
@@ -25,6 +29,215 @@ class Tests(unittest.TestCase):
         self.assertEqual(
             self.c.post("/api/signup", json=self.credentials).status_code, 200
         )
+
+    def assertion(self, uid, client=None, purpose="link", **changes):
+        from backend import steam
+        from urllib.parse import urlsplit, parse_qs, urlencode
+
+        start = (client or self.c).post("/api/steam/start?purpose=" + purpose, json={})
+        target = parse_qs(urlsplit(start.json()["url"]).query)["openid.return_to"][0]
+        identity = "https://steamcommunity.com/openid/id/" + uid
+        fields = dict(
+            ns=steam.NS,
+            mode="id_res",
+            op_endpoint=steam.ENDPOINT,
+            identity=identity,
+            claimed_id=identity,
+            return_to=target,
+            response_nonce=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            + secrets.token_hex(4),
+            assoc_handle="handle",
+            signed="op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle",
+            sig="abc",
+        )
+        fields.update(changes)
+        return (
+            "/api/steam/callback?"
+            + urlsplit(target).query
+            + "&"
+            + urlencode({"openid." + k: v for k, v in fields.items()})
+        )
+
+    def callback(self, url, client=None, valid=True):
+        import httpx
+
+        with (
+            patch(
+                "backend.steam.httpx.post",
+                return_value=httpx.Response(200, text="is_valid:" + str(valid).lower()),
+            ),
+            patch.dict(os.environ, STEAM_API_KEY=""),
+        ):
+            return (
+                (client or self.c).get(url, follow_redirects=False).headers["location"]
+            )
+
+    def test_steam(self):
+        uid = "76561197960265739"
+        for changes in (
+            dict(identity="https://evil.invalid"),
+            dict(op_endpoint="https://example.invalid"),
+            dict(return_to="wrong"),
+            dict(signed="claimed_id"),
+            dict(response_nonce="2000-01-01T00:00:00Z1"),
+        ):
+            self.assertIn("400", self.callback(self.assertion(uid, **changes)))
+        self.assertIn("400", self.callback(self.assertion(uid), valid=False))
+        nonce = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "fixed"
+        original = self.c.cookies.get("iter")
+        url = self.assertion(uid, response_nonce=nonce)
+        self.assertIn("400", self.callback(url, TestClient(app)))
+        self.assertIn("welcome", self.callback(url))
+        self.assertNotEqual(original, self.c.cookies.get("iter"))
+        self.assertIn("400", self.callback(url))
+        self.assertIn("409", self.callback(self.assertion(uid, response_nonce=nonce)))
+        other = TestClient(app)
+        other.post(
+            "/api/signup", json=dict(self.credentials, name=secrets.token_hex(5))
+        )
+        self.assertIn("409", self.callback(self.assertion(uid, other), other))
+        self.assertEqual(
+            self.c.post("/api/account/unlink", json=self.credentials).status_code, 200
+        )
+        self.assertIsNone(self.c.get("/api/connections").json()["steam"])
+
+    def test_steam_registration(self):
+        other = TestClient(app)
+        uid = "76561197960265740"
+        self.assertIn(
+            "welcome", self.callback(self.assertion(uid, other, "login"), other)
+        )
+        self.assertFalse(other.get("/api/connections").json()["local"])
+        self.assertEqual(
+            other.post(
+                "/api/local", json=dict(self.credentials, name=secrets.token_hex(6))
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            other.post("/api/account/delete", json=self.credentials).status_code, 200
+        )
+        self.assertEqual(other.get("/api/connections").status_code, 401)
+
+    def test_sessions(self):
+        other = TestClient(app)
+        other.post("/api/login", json=self.credentials)
+        ref = next(
+            t["ref"]
+            for t in self.c.get("/api/connections").json()["sessions"]
+            if not t["current"]
+        )
+        self.assertEqual(
+            self.c.post("/api/sessions/revoke?ref=" + ref).status_code, 200
+        )
+        self.assertEqual(other.get("/api/cs2/state").status_code, 401)
+        self.assertEqual(self.c.get("/ready").status_code, 200)
+
+    def test_incremental(self):
+        self.callback(self.assertion("76561197960265741"))
+        with patch(
+            "backend.remote.page",
+            return_value=("Player", [demo("dota", i, i) for i in range(20)]),
+        ) as f:
+            path = "/api/connections/dota"
+            first = self.c.post(path, json={"initial": True}).json()
+            f.assert_called_once_with("13", 0)
+            self.assertEqual((first["added"], first["more"]), (20, True))
+            second = self.c.post(path, json={}).json()
+            self.assertEqual((second["added"], second["more"]), (0, False))
+
+    def test_codes(self):
+        import httpx
+        from backend.db import Steam, Session
+        from cryptography.fernet import Fernet
+
+        uid = "76561197960265742"
+        self.callback(self.assertion(uid))
+        path = "/api/connections/cs2"
+        setup = dict(auth="test-private-code", code="CSGO" + "-ABCDE" * 5)
+        code = "CSGO" + "-EFGHI" * 5
+        with (
+            patch.dict(
+                os.environ,
+                STEAM_API_KEY="abc",
+                STEAM_ENCRYPTION_KEY=Fernet.generate_key().decode(),
+            ),
+            patch("backend.steam.httpx.get") as get,
+            patch("backend.steam.time.sleep"),
+        ):
+            get.return_value = httpx.Response(403)
+            self.assertEqual(self.c.post(path, json=setup).status_code, 403)
+            get.return_value = httpx.Response(429)
+            self.assertEqual(self.c.post(path, json=setup).status_code, 429)
+            get.return_value = httpx.Response(
+                200, json=dict(result=dict(nextcode=code))
+            )
+            self.assertEqual(self.c.post(path, json=setup).json(), dict(added=1))
+            self.assertEqual(get.call_args.kwargs["params"]["knowncode"], code)
+            with Session() as s:
+                self.assertNotIn(setup["auth"], s.get(Steam, uid).codes)
+            self.assertNotIn(code, self.c.get("/api/connections").text)
+            get.return_value = httpx.Response(202)
+            self.assertEqual(self.c.post(path, json=setup).json(), dict(added=0))
+            self.c.post(path + "/stop")
+            with Session() as s:
+                self.assertIsNone(s.get(Steam, uid).codes)
+
+    def test_scoped_upload(self):
+        uid = "76561197960265749"
+        self.callback(self.assertion(uid))
+        ticket = self.c.post("/api/connect/token").json()["ticket"]
+        client = TestClient(app, headers={"Authorization": "Connect " + ticket})
+        self.assertEqual(client.get("/api/cs2/state").status_code, 401)
+        body = dict(
+            version=1,
+            id="a" * 64,
+            map="de_mirage",
+            players={
+                uid: dict(
+                    name="test", metrics={"ADR": 80}, rounds=[], weapons={}, win=None
+                )
+            },
+        )
+        self.assertEqual(client.post("/api/connect/import", json=body).status_code, 200)
+        self.assertEqual(client.post("/api/connect/import", json=body).status_code, 403)
+        self.assertEqual(len(self.c.get("/api/cs2/state").json()["rows"]), 1)
+
+    def test_context(self):
+        a = games["cs2"]
+        rows = [demo("cs2", i, i) for i in range(10)]
+        for r in rows[5:]:
+            r["mode"] = "different"
+        self.assertFalse(a.report(rows)["errors"])
+        p = a.start(rows, "FD%", 10)
+        self.assertEqual(p["length"], 7)
+        self.assertEqual(a.progress(p, rows + [demo("cs2", 11, 11)])["count"], 0)
+        for r in rows:
+            r.update(mode="CS2", title="Mirage")
+            r["metrics"]["ADR"] = 80
+        rows[-1]["metrics"]["ADR"] = 0
+        self.assertNotIn("ADR", [x["key"] for x in a.report(rows)["errors"]])
+
+    def test_stories(self):
+        from backend.stories import stories
+
+        self.assertEqual(stories({}), [])
+        row = dict(
+            rounds=[dict(round=1, K=3, FK=1, won=1), dict(round=2, K=1, won=0, FD=1)]
+        )
+        events = stories(row)
+        self.assertIn("Максимум", events[0]["title"])
+        self.assertIn("1:1", events[1]["detail"])
+        self.assertEqual(
+            [
+                x["at"]
+                for x in stories(
+                    dict(gold=[25, 30, 250], items=[(90, "boots"), (130, "stick")])
+                )
+            ],
+            [90, 120],
+        )
+        self.assertEqual(self.c.get("/api/cs2/stories/other").status_code, 404)
 
     def test_auth(self):
         self.c.post("/api/logout")

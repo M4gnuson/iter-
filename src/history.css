@@ -1,0 +1,121 @@
+.story,
+.evolution {
+  width: 100%;
+  padding: clamp(18px, 3vw, 38px);
+  border-radius: 18px;
+}
+.story {
+  background: #121212;
+  color: white;
+}
+.story > div,
+.evolution > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.story span {
+  font: 13px monospace;
+}
+.story > div:first-child button {
+  background: #333;
+  border-radius: 50%;
+  padding: 8px;
+  margin-left: 4px;
+  color: white;
+}
+.story > div:first-child button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.story > div:nth-child(2) {
+  justify-content: start;
+  gap: 25px;
+  margin: 32px 0;
+}
+.story > div > b {
+  font: 800 clamp(40px, 6vw, 92px)/1 var(--title);
+  letter-spacing: -0.08em;
+  color: #ff641c;
+}
+.story p {
+  margin-top: 8px;
+  color: #e3ddd7;
+}
+.story footer {
+  display: flex;
+  gap: 4px;
+  padding: 0;
+  margin: 0;
+}
+.story footer button {
+  background: linear-gradient(#444, #444) center/100% 5px no-repeat;
+  flex: 1;
+  height: 24px;
+}
+.story footer button[aria-pressed="true"] {
+  background-image: linear-gradient(#ff641c, #ff641c);
+}
+.evolution {
+  background: #ffd8c6;
+  margin: 36px 0;
+  display: grid;
+  gap: 18px;
+}
+.evolution > div {
+  flex-wrap: wrap;
+}
+.evolution label {
+  min-width: 0;
+}
+.evolution .traces {
+  justify-content: center;
+  gap: 6%;
+}
+.traces > div {
+  display: grid;
+  text-align: center;
+  justify-items: center;
+  width: 45%;
+}
+.traces b {
+  font: 800 clamp(30px, 5vw, 70px)/1 var(--title);
+  letter-spacing: -0.06em;
+}
+.traces .print {
+  width: 100%;
+  max-width: 290px;
+  height: auto;
+}
+.evolution .axes {
+  justify-content: center;
+  gap: 6px;
+}
+.axes button {
+  background: #ffeadf;
+  border-radius: 20px;
+  padding: 8px 13px;
+}
+.axes button[aria-pressed="true"] {
+  background: #161616;
+  color: white;
+}
+@media (max-width: 640px) {
+  .story > div:nth-child(2) {
+    flex-direction: column;
+    align-items: start;
+  }
+  .story span {
+    font-size: 11px;
+  }
+  .evolution {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .traces small {
+    font-size: 12px;
+  }
+  .story > div:first-child button {
+    padding: 5px;
+  }
+}

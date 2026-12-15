@@ -27,6 +27,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - name: Browser flows
         run: |
+          python -m alembic upgrade head
           python -m uvicorn backend.main:app --port 8100 &
           npm run dev -- --port 3000 &
           for i in {1..30}; do curl -fsS http://localhost:3000/ && curl -fsS http://127.0.0.1:8100/openapi.json && break; sleep 1; done > /dev/null
@@ -47,3 +48,23 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@v4
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: localtest
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:localtest@localhost/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: |
+          python -m alembic upgrade head
+          python -c "from fastapi.testclient import TestClient; from backend.main import app; c=TestClient(app); assert c.get('/ready').status_code==200 and c.post('/api/demo').status_code==200 and len(c.get('/api/cs2/state').json()['rows'])==10"

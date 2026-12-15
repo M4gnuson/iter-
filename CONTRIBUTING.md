@@ -8,6 +8,7 @@ npm run build
 python -m pip install -r requirements.txt playwright
 python -m playwright install chromium
 python -m unittest discover -s tests -v
+python -m alembic upgrade head
 python -m uvicorn backend.serve:app --port 3000 --no-access-log
 ```
 

@@ -8,7 +8,11 @@ from .engine import dota
 @lru_cache(maxsize=64)
 def fetch(path, bucket):
     try:
-        r = httpx.get("https://api.opendota.com/api/" + path, timeout=12)
+        for delay in (0.5, 1, 0):
+            r = httpx.get("https://api.opendota.com/api/" + path, timeout=12)
+            if r.status_code not in (429, 502, 503, 504) or not delay:
+                break
+            time.sleep(delay)
         if r.status_code == 429:
             raise HTTPException(429, "Лимит OpenDota. Повтори через минуту.")
         r.raise_for_status()
@@ -81,3 +85,79 @@ async def provider(context, q):
                     part = json.loads(line[6:])["choices"][0]["delta"].get("content")
                     if isinstance(part, str):
                         yield part
+
+
+def page(uid, offset):
+    bucket = int(time.time() / 120)
+    profile = fetch(f"players/{uid}", bucket).get("profile")
+    if not profile:
+        raise HTTPException(404, "Закрытый профиль или неверный ID")
+    fields = [
+        "hero_id",
+        "match_id",
+        "start_time",
+        "duration",
+        "player_slot",
+        "radiant_win",
+        "game_mode",
+        "kills",
+        "deaths",
+        "assists",
+        "denies",
+        "gold_per_min",
+        "xp_per_min",
+        "last_hits",
+        "hero_damage",
+        "tower_damage",
+        "hero_healing",
+        "lane_role",
+    ]
+    rows = fetch(
+        f"players/{uid}/matches?limit=20&offset={offset}"
+        + "".join("&project=" + x for x in fields),
+        bucket,
+    )
+    if not rows and not offset:
+        raise HTTPException(
+            404, "Нет открытых матчей. Включи публичную историю в Dota 2."
+        )
+    heroes = {x["id"]: x["localized_name"] for x in fetch("heroes", bucket // 720)}
+    return profile["personaname"], [
+        dota(r, heroes.get(r["hero_id"], str(r["hero_id"]))) for r in rows
+    ]
+
+
+def diagnostics():
+    url = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1")
+    model = os.getenv("LLM_MODEL", "openai/gpt-oss-20b")
+    data = dict(
+        provider="Groq"
+        if url.startswith("https://api.groq.com/")
+        else "Ollama"
+        if os.getenv("LLM_PROVIDER") == "ollama"
+        else "OpenAI Compatible",
+        model=model,
+        status="Нет ключа · работают правила",
+    )
+    if enabled():
+        try:
+            r = httpx.get(
+                url.rstrip("/") + "/models",
+                headers={
+                    "Authorization": "Bearer "
+                    + (os.getenv("LLM_API_KEY") or os.getenv("GROQ_API_KEY", "ollama"))
+                },
+                timeout=6,
+            )
+            data["status"] = (
+                (
+                    "Модель есть в каталоге"
+                    if any(m.get("id") == model for m in r.json()["data"])
+                    else "Нет в каталоге"
+                )
+                if r.status_code == 200
+                else "HTTP " + str(r.status_code)
+            )
+        except (ValueError, TypeError, KeyError, httpx.HTTPError):
+            data["status"] = "API недоступен"
+    return data

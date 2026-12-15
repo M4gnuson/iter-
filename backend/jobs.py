@@ -82,5 +82,7 @@ def process(jid, path):
         slots.release()
     with Session.begin() as s:
         j = s.get(Job, jid)
+        if j is None:
+            return
         j.status = "ready" if data else "failed"
         j.data = data

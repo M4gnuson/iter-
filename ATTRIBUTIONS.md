@@ -8,3 +8,9 @@
 - [Frontend App Builder](https://github.com/openai/plugins/tree/main/plugins/build-web-apps/skills/frontend-app-builder) сохранён как инструкция для разработки по просьбе владельца. Условия исходного репозитория OpenAI. Скриншоты Rocketbank использованы как визуальный ориентир и не распространяются.
 
 Для второй итерации главной страницы OpenAI ImageGen создал оригинальный курсор public/pointer.webp и три графические концепции в docs. Снимки страниц и карточка игрока в docs получены из браузера с учебными данными.
+
+## Итерация 2
+
+- public/links.webp, docs/connections-concept.webp и docs/login-concept.webp — оригинальные изображения для проекта, созданы с OpenAI ImageGen. Экранные снимки docs/hub*, docs/login1440.webp и docs/login390.webp получены в Chromium. Клавиша и логотип сохранены из первой версии.
+- Steam и названия игр принадлежат правообладателям. Используются для обозначения совместимости. Аватар загружается по URL Steam Web API при наличии, в репозиторий не включён. Ресурсы карт и модели игр не распространяются.
+- Технические источники — [Steamworks](https://partner.steamgames.com/doc/features/auth), [справка Steam](https://help.steampowered.com/en/wizard/HelpWithGameIssue/?appid=730&issueid=128), [OpenID 2.0](https://openid.net/specs/openid-authentication-2_0.html), [node-globaloffensive](https://github.com/DoctorMcKay/node-globaloffensive), [OpenDota](https://github.com/odota/core). Сторонний код Game Coordinator не включён.
