@@ -1,0 +1,45 @@
+import {useEffect,useRef,useState} from 'react'
+import {Upload,ArrowUpRight} from 'lucide-react'
+import {api,call,send,type State,type Game} from './api'
+type Props={game:Game;s:State;reload:()=>Promise<void>}
+export function Import({game,s,reload}:Props){
+ const [msg,M]=useState(''),[busy,B]=useState(false),[job,J]=useState(''),[players,P]=useState<Record<string,string>>({})
+ async function run(task:()=>Promise<void>){B(true);M('Запрос отправлен…');try{await task()}catch(e){M(String(e))}finally{B(false)}}
+ function upload(file?:File){if(!file||busy)return
+ run(async()=>{
+ P({})
+ const id=await send(file,x=>M('Загрузка · '+x+'%'));J(id)
+ M('Разбираем реплей…')
+ for(let i=0;i<175;i++){
+ const data=await api('jobs/'+id)
+ if(data.status==='ready'){P(data.players);M('Выбери себя в матче');return}
+ if(data.status==='failed')throw Error('Не удалось разобрать запись. Проверь файл CS2 или используй CLI.')
+ await new Promise(resolve=>setTimeout(resolve,2000))}
+ throw Error('Превышено время ожидания')
+ })}
+ async function finish(path:string){const result=await api(path,{});await reload();M('Готово. Матчей в профиле — '+result.count);P({})}
+ return <div className="stack">
+ {s.account&&<p>{s.account.name} · {s.account.uid}</p>}
+ {s.demo?<><p>Учебная сессия. Привязка реальных аккаунтов доступна после регистрации.</p><button className="btn hot" disabled={busy} onClick={()=>run(()=>finish(game+'/next'))}>Добавить демо-матч</button><a href="#/signup">Создать аккаунт ↗</a></>:game==='cs2'?<>
+ <label className="drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();upload(e.dataTransfer.files[0])}}><Upload/><b>Перетащи реплей или выбери файл</b><span>.dem, .dem.gz, .dem.bz2 до 512 МБ или JSON из CLI до 4 МБ</span><input type="file" accept=".dem,.gz,.bz2,.json" disabled={busy} onChange={e=>{upload(e.target.files?.[0]);e.target.value=''}}/></label><p>Первый выбор закрепляет Steam ID за профилем. Добавляй матчи по порядку от старых к новым.</p></>:<form className="stack" onSubmit={e=>{e.preventDefault();const uid=new FormData(e.currentTarget).get('uid');run(()=>finish('dota/import?uid='+uid))}}><label>Steam ID64 или Dota Account ID<input required name="uid" defaultValue={s.account?.uid} readOnly={!!s.account} pattern="[0-9]{1,17}"/></label><p>Открой историю матчей в Dota 2. OpenDota отдаёт до 20 последних игр. Первый ID закрепится за этим профилем.</p><button disabled={busy} className="btn hot">{s.account?'Обновить историю':'Импортировать'}</button></form>}
+ <p role="status">{msg}</p>
+ {Object.entries(players).map(([uid,name])=><button key={uid} className="row" disabled={busy||!!s.account&&s.account.uid!==uid} onClick={()=>run(()=>finish('jobs/'+job+'?uid='+uid))}>{name} · {uid}<ArrowUpRight/></button>)}
+ {!!msg&&!busy&&<a href={'#/app/'+game+'/matches'}>История матчей ↗</a>}</div>
+}
+export function Coach({s,game,reload,mid}:Props&{mid?:string}){
+ const [q,Q]=useState(''),[reply,R]=useState(''),[busy,B]=useState(false),ctrl=useRef<AbortController|null>(null)
+ useEffect(()=>()=>ctrl.current?.abort(),[])
+ async function ask(){const c=new AbortController();ctrl.current=c;B(true);R('')
+ try{
+ const res=await call(game+'/coach',{q,mid:mid||''},c.signal)
+ const reader=res.body!.pipeThrough(new TextDecoderStream()).getReader()
+ while(true){const {value,done}=await reader.read();if(done)break;R(x=>x+value)}
+ await reload();Q('')
+ }catch(e){R(c.signal.aborted?'Остановлено':String(e))}finally{B(false)}
+ }
+ return <div className="stack"><p>{s.ai?'Модель подключена. Вопрос, история и сводка отправляются провайдеру.':'Алгоритмический режим · без нейросети. Укажи название метрики или получи основной вывод.'}</p>
+ {mid&&<small>МАТЧ #{mid.slice(0,10)}</small>}
+ <form className="stack" onSubmit={e=>{e.preventDefault();ask()}}><textarea required maxLength={800} value={q} onChange={e=>Q(e.target.value)} placeholder={game==='cs2'?'Как изменился ADR?':'Что с моим GPM?'}/>{busy?<button type="button" className="btn" onClick={()=>ctrl.current?.abort()}>Остановить</button>:<button className="btn hot">Отправить ↗</button>}</form>
+ {reply&&reply!==s.chat.at(-1)?.answer&&<p role="status">{reply}</p>}
+ {[...s.chat].reverse().map((c,i)=><div className="message" key={i}><b>{c.q}</b><p>{c.answer}</p></div>)}</div>
+}

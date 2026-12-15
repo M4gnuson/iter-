@@ -1,0 +1,86 @@
+from dataclasses import dataclass
+from statistics import mean,median
+from random import Random
+from .replay import ratio
+VERSION='1.0'
+
+@dataclass
+class GameAdapter:
+ source:str
+ keys:list
+ drills:dict
+ guard:str
+ def report(self,rows):
+  findings=[]
+  dna=[]
+  for key in self.keys:
+   valid=[r for r in rows if r['metrics'].get(key)!=None]
+   values=[r['metrics'][key] for r in valid]
+   if not values:continue
+   n=min(5,max(1,len(values)//2))
+   now=mean(values[-n:])
+   before=mean(values[-2*n:-n]) if len(values)>=2*n else None
+   sign=-1 if key in ['FD%','D/10'] else 1
+   dna.append(dict(key=key,now=round(now,2),before=round(before,2) if before!=None else None,median=round(median(values),2),n=n,sign=sign))
+   if n<3 or not before or key not in self.drills:continue
+   bad=[r['id'] for r in valid[-n:] if (r['metrics'][key]-before)*sign < -abs(before)*.05]
+   if len(bad)*2>n and (now-before)*sign < -abs(before)*.08:
+    findings.append(dict(**dna[-1],examples=bad,exercise=self.drills[key],confidence='средняя' if n==5 else 'низкая'))
+  return dict(version=VERSION,dna=dna,errors=findings,drills=self.drills)
+ def start(self,rows,key,stamp):
+  d=next(x for x in self.report(rows)['dna'] if x['key']==key and key in self.drills)
+  target=d['now']* (1+.05*d['sign'])
+  guard=[r['metrics'][self.guard] for r in rows[-5:] if r['metrics'].get(self.guard)!=None]
+  return dict(**d,exercise=self.drills[key],started=stamp,after=max(r['time'] for r in rows),target=round(min(100,target) if '%' in key else target,2),guard=mean(guard) if guard else None,count=0,status='В работе',result=None)
+ def progress(self,p,rows):
+  future=[r['metrics'] for r in rows if r['time']>p['after'] and r['metrics'].get(p['key'])!=None][:5]
+  if not future:return p
+  result=round(mean(m[p['key']] for m in future),2)
+  status='В работе'
+  if len(future)==5:
+   guard=[m[self.guard] for m in future if m.get(self.guard)!=None]
+   status='Закрепить результат' if (result-p['target'])*p['sign']>=0 else 'Повторить тренировку'
+   if not guard or p['guard']==None:status='Предварительно · проверь вклад'
+   elif mean(guard)<.9*p['guard']:status='Изменить подход · снизился командный вклад'
+  return dict(p,count=len(future),result=result,status=status)
+
+games={'cs2':GameAdapter('dem',['ADR','K/D','KAST%','HS%','FD%','Opening%','Survival%','Utility/R'],{
+'FD%':'Перед первым контактом проверь, сможет ли напарник тебя разменять. Отметь первые смерти после игры.',
+'KAST%':'Согласуй выход с напарником и проверь по раундам, где ты остался без участия в размене.',
+'ADR':'Перед матчем проведи короткую разминку на точность. После игры сравни вклад на обеих сторонах.',
+'Opening%':'Обсуди с командой поддержку первого контакта и разбери его после игры.',
+'Utility/R':'После каждого матча отметь раунды с неиспользованными гранатами.'},'KAST%'),
+'dota':GameAdapter('OpenDota',['KDA','GPM','XPM','LH/min','D/10','KP%','Hero/min','Tower/min','Heal/min'],{
+'D/10':'Перед переходом на другую линию проверь видимость и положение союзников. После игры разбери смерти.',
+'KP%':'До командных событий сверяй доступность телепорта и заранее обсуждай сбор.',
+'XPM':'Отмечай длинные перемещения без получения опыта. Сверяй их с задачами своей роли.',
+'GPM':'Сравни маршруты между командными событиями на одном герое. Оставляй приоритетный фарм основной позиции.'},'KP%')}
+
+def dota(r,hero,detail=None):
+ m=dict(K=r.get('kills'),D=r.get('deaths'),A=r.get('assists'),GPM=r.get('gold_per_min'),XPM=r.get('xp_per_min'))
+ minutes=r['duration']/60
+ radiant=r['player_slot']<128
+ if None not in [m['K'],m['D'],m['A']]:
+  m['KDA']=ratio(m['K']+m['A'],max(1,m['D']))
+  m['D/10']=ratio(m['D'],minutes,10)
+  if detail:m['KP%']=ratio(m['K']+m['A'],detail.get('radiant_score' if radiant else 'dire_score'),100)
+ for label,field in [('LH','last_hits'),('Tower','tower_damage'),('Hero','hero_damage'),('Heal','hero_healing')]:
+  m[label]=r.get(field)
+  if m[label]!=None:m[label+'/min']=ratio(m[label],minutes)
+ for key in ['denies','net_worth','obs_placed','sen_placed']:m[key]=r.get(key)
+ return dict(id=str(r['match_id']),time=r['start_time'],title=hero,mode=str(r.get('game_mode','')),win=radiant==r['radiant_win'] if r.get('radiant_win')!=None else None,metrics=m,minutes=round(minutes),lane=r.get('lane_role'),advanced=bool(detail and r.get('gold_t')),gold=r.get('gold_t') or [],items=[(v['time'],v['key']) for v in (r.get('purchase_log') or []) if v['time']>=0][:60])
+
+def demo(game,i,t):
+ rng=Random(i)
+ low=5<=i<10
+ if game=='dota':
+  d=rng.randint(7,10) if low else rng.randint(2,5)
+  return dota(dict(match_id=1000+i,player_slot=1,radiant_win=i%3!=0,game_mode=22,start_time=t,duration=2100,kills=8,assists=12,deaths=d,gold_per_min=rng.randint(480,600),xp_per_min=rng.randint(530,710),last_hits=220,hero_damage=22000,tower_damage=2500,hero_healing=0),['Lina','Invoker','Zeus'][i%3],{'radiant_score':35})
+ k=rng.randint(12,21)
+ d=rng.randint(11,17)
+ fd=rng.randint(4,6) if low else rng.randint(1,2)
+ fk=rng.randint(1,4)
+ hs=k//2
+ damage=rng.randint(1250,1960)
+ m={'K':k,'D':d,'A':6,'ADR':damage/22,'K/D':ratio(k,d),'KAST%':ratio(rng.randint(14,18),22,100),'HS%':ratio(hs,k,100),'FD%':ratio(fd,22,100),'Opening%':ratio(fk,fd+fk,100),'Survival%':ratio(22-d,22,100),'Rounds':22,'FD':fd,'FK':fk,'Utility/R':rng.randint(2,9)}
+ return dict(id=str(2000+i),time=t,title=['Mirage','Inferno','Dust II','Ancient'][i%4],mode='CS2',metrics={a:round(b,2) for a,b in m.items()},win=i%3!=0)

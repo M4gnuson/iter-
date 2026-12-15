@@ -1,0 +1,28 @@
+export type Game='cs2'|'dota'
+export type Match={title:string;time:number;mode:string;win:boolean|null;metrics:Record<string,number|null>;id:string;rounds?:Record<string,number|string>[];weapons?:Record<string,number>;items?:[number,string][];gold?:number[];advanced?:boolean;minutes?:number;lane?:number}
+export type Axis={key:string;now:number;n:number;before:number|null;median:number;sign:number}
+export type Plan=Axis & {started:number;target:number;count:number;exercise:string;result:number|null;status:string}
+export type State={demo:boolean;account:null|{uid:string;name:string};name:string;version:string;rows:Match[];dna:Axis[];errors:(Axis&{exercise:string;examples:string[];confidence:string})[];drills:Record<string,string>;plans:Plan[];ai:boolean;chat:{q:string;answer:string}[]}
+export const base=(import.meta.env.VITE_API_URL||'')+'/api/'
+export const headers=():Record<string,string>=>sessionStorage.iter?{Authorization:'Bearer '+sessionStorage.iter}:{}
+export async function call(path:string,body?:object,signal?:AbortSignal){
+ const r=await fetch(base+path,{method:body?'POST':'GET',headers:{...headers(),'Content-Type':'application/json'},credentials:'include',body:JSON.stringify(body),signal})
+ if(!r.ok){const msg=(await r.json().catch(()=>({}))).detail;throw Error(typeof msg==='string'?msg:r.status===422?'Проверь формат полей':'Сервер недоступен. Повтори позже.')}
+ return r
+}
+export async function api(path:string,body?:object){return (await call(path,body)).json()}
+export const date=(time:number)=>new Date(time*1000).toLocaleDateString('ru',{day:'numeric',month:'short'})
+export function send(file:File,tick:(v:number)=>void):Promise<string>{
+ return new Promise((resolve,reject)=>{
+ const ext=file.name.toLowerCase().match(/\.(dem(?:\.gz|\.bz2)?|json)$/)?.[1]
+ if(!ext||!file.size||file.size>(ext==='json'?4:512)*1024**2)return reject(Error('Проверь формат и размер файла'))
+ const x=new XMLHttpRequest()
+ x.open('POST',base+'upload?ext='+ext);x.withCredentials=true
+ if(sessionStorage.iter)x.setRequestHeader('Authorization','Bearer '+sessionStorage.iter)
+ x.upload.onprogress=e=>tick(Math.round(100*e.loaded/file.size))
+ x.responseType='json'
+ x.onload=()=>x.status===200?resolve(x.response):reject(Error(x.response?.detail||'Не удалось загрузить файл'))
+ x.onerror=()=>reject(Error('Проверь соединение'))
+ x.send(file)
+ })
+}

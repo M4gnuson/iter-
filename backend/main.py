@@ -1,0 +1,198 @@
+import os,time,secrets,hashlib,shutil,tempfile
+from pathlib import Path
+from typing import Literal
+from fastapi import FastAPI,Request,Depends,Response,HTTPException
+from fastapi.responses import StreamingResponse,JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel,Field
+from argon2 import PasswordHasher
+from argon2.exceptions import VerificationError
+from sqlalchemy.exc import IntegrityError
+from .db import User,Token,Account,Match,Chat,Job,Plan,Session
+from .engine import games,demo
+from . import jobs,remote
+
+app=FastAPI()
+origin=os.getenv('FRONTEND_URL','http://localhost:3000')
+limits={}
+@app.middleware('http')
+async def guard(req:Request,call):
+ path=req.url.path
+ cap=520*1024**2 if path=='/api/upload' else 16384
+ size=req.headers.get('content-length','0')
+ if not size.isdecimal() or int(size)>cap:return JSONResponse({'detail':'Превышен размер файла'},413)
+ if req.method=='POST' and path!='/api/upload' and 'content-length' not in req.headers:return JSONResponse({},411)
+ if req.method=='POST' and req.headers.get('origin') and req.headers['origin']!=origin and req.headers.get('origin').split('://')[-1]!=req.headers.get('host'):return JSONResponse({},403)
+ minute=int(time.time()/60)
+ key=(req.client.host if req.client else '',path if path in ['/api/login','/api/signup','/api/demo','/api/upload'] or path.endswith('/coach') else '*')
+ if limits.get(key,[0])[0]!=minute:limits[key]=[minute,0]
+ limits[key][1]+=1
+ if limits[key][1]>(150 if key[1]=='*' else 12):return JSONResponse({'detail':'Слишком часто. Подожди минуту.'},429)
+ res=await call(req)
+ res.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'})
+ return res
+app.add_middleware(CORSMiddleware,allow_origins=[origin],allow_credentials=True,allow_methods=['GET','POST'],allow_headers=['Content-Type','Authorization'])
+@app.exception_handler(IntegrityError)
+async def conflict(req,exc):return JSONResponse({'detail':'Запись уже существует.'},409)
+def session():
+ with Session() as s:yield s
+def digest(token):return hashlib.sha256(token.encode()).hexdigest()
+def token(req):return req.headers.get('authorization','').removeprefix('Bearer ') or req.cookies.get('iter','')
+def user(req:Request,s=Depends(session)):
+ t=s.get(Token,digest(token(req)))
+ if not t or t.expires<time.time():raise HTTPException(401,'Войди ещё раз')
+ return s.get(User,t.user)
+class Credentials(BaseModel):
+ name:str=Field(pattern=r'^[\w.\-@]{3,48}$')
+ password:str=Field(min_length=10,max_length=128)
+passwords=PasswordHasher()
+def issue(u,s,res):
+ raw=secrets.token_urlsafe(32)
+ s.add(Token(id=digest(raw),user=u.id,expires=int(time.time())+86400));s.commit()
+ res.set_cookie('iter',raw,httponly=True,secure=os.getenv('PRODUCTION')=='1',samesite='lax',max_age=86400)
+ return {'token':raw if os.getenv('CROSS_SITE')=='1' else None}
+@app.post('/api/signup')
+def signup(body:Credentials,res:Response,s=Depends(session)):
+ u=User(name=body.name.lower(),password=passwords.hash(body.password));s.add(u);s.flush()
+ return issue(u,s,res)
+@app.post('/api/login')
+def login(body:Credentials,res:Response,s=Depends(session)):
+ u=s.query(User).filter_by(name=body.name.lower()).first()
+ try:
+  if not u or not u.password or not passwords.verify(u.password,body.password):raise HTTPException(401,'Проверь логин и пароль')
+ except VerificationError:raise HTTPException(401,'Проверь логин и пароль')
+ return issue(u,s,res)
+@app.post('/api/logout')
+def logout(req:Request,res:Response,s=Depends(session)):
+ s.query(Token).filter_by(id=digest(token(req))).delete();s.commit();res.delete_cookie('iter')
+ return {}
+@app.post('/api/demo')
+def sandbox(res:Response,s=Depends(session)):
+ u=User(name='demo-'+secrets.token_hex(10));s.add(u);s.flush()
+ for game in games:
+  for i in range(10):save(s,u,game,demo(game,i,int(time.time())-(10-i)*86400))
+ return issue(u,s,res)
+Game=Literal['cs2','dota']
+def query(s,model,u,g):return s.query(model).filter_by(user=u.id,game=g)
+def matches(s,u,g):return sorted([x.data for x in query(s,Match,u,g)],key=lambda x:x['time'])
+def save(s,u,g,row):
+ old=query(s,Match,u,g).filter_by(key=row['id']).first()
+ if old:
+  if not old.data.get('advanced'):old.data={**old.data,**row}
+ else:s.add(Match(user=u.id,game=g,key=row['id'],data=row))
+def update(s,u,g):
+ rows=matches(s,u,g)
+ for plan in query(s,Plan,u,g):
+  if plan.data['count']<5:plan.data=games[g].progress(plan.data,rows)
+ s.commit()
+ return {'count':len(rows)}
+def bind(s,u,g,uid,name):
+ if not u.password:raise HTTPException(403,'Импорт доступен в личном аккаунте')
+ a=query(s,Account,u,g).first()
+ if a and a.data['uid']!=uid:raise HTTPException(409,'Другой игрок уже привязан. Используй отдельный профиль ITER.')
+ if not a:a=Account(user=u.id,game=g);s.add(a)
+ a.data=dict(uid=uid,name=name)
+@app.get('/api/{g}/state')
+def state(g:Game,u=Depends(user),s=Depends(session)):
+ rows=matches(s,u,g)
+ a=query(s,Account,u,g).first()
+ return dict(account=a.data if a else None,name=u.name if u.password else 'Демо',demo=not u.password,rows=rows,plans=[x.data for x in query(s,Plan,u,g).order_by(Plan.created.desc())],chat=[x.data for x in query(s,Chat,u,g).order_by(Chat.created.desc()).limit(30)][::-1],ai=remote.enabled() and bool(u.password),**games[g].report(rows))
+@app.post('/api/{g}/next')
+def more(g:Game,u=Depends(user),s=Depends(session)):
+ if u.password:raise HTTPException(403)
+ rows=matches(s,u,g)
+ save(s,u,g,demo(g,len(rows),rows[-1]['time']+86400))
+ return update(s,u,g)
+@app.post('/api/{g}/plan')
+def start(g:Game,key:str,u=Depends(user),s=Depends(session)):
+ if any(p.data['count']<5 for p in query(s,Plan,u,g)):raise HTTPException(409,'Сначала заверши активную тренировку.')
+ try:p=games[g].start(matches(s,u,g),key,int(time.time()))
+ except StopIteration:raise HTTPException(400,'Недостаточно данных')
+ s.add(Plan(user=u.id,game=g,data=p));s.commit();return p
+@app.post('/api/dota/import')
+def dota_import(uid:str,u=Depends(user),s=Depends(session)):
+ if not u.password:raise HTTPException(403)
+ if not uid.isdecimal() or len(uid)>17:raise HTTPException(400,'Проверь ID')
+ val=int(uid)
+ if val>=76561197960265728:val-=76561197960265728
+ if not 0<val<2**32:raise HTTPException(400,'Проверь ID')
+ name,rows=remote.history(str(val))
+ bind(s,u,'dota',str(val),name)
+ for r in rows:save(s,u,'dota',r)
+ return update(s,u,'dota')
+@app.post('/api/dota/detail')
+def details(mid:str,u=Depends(user),s=Depends(session)):
+ row=query(s,Match,u,'dota').filter_by(key=mid).first()
+ if not u.password or not row:raise HTTPException(404)
+ row.data=remote.detailed(query(s,Account,u,'dota').one().data['uid'],row.data)
+ return update(s,u,'dota')
+@app.post('/api/upload')
+async def upload(req:Request,ext:Literal['dem','dem.gz','dem.bz2','json'],u=Depends(user),s=Depends(session)):
+ if not u.password:raise HTTPException(403)
+ if ext!='json' and os.getenv('CLI_ONLY')=='1':raise HTTPException(413,'На этом сервере доступен только импорт JSON из CLI')
+ if not jobs.slots.acquire(False):raise HTTPException(429,'Очередь занята')
+ folder=Path(tempfile.mkdtemp())
+ submitted=False
+ try:
+  path=folder/('upload.'+ext)
+  h=hashlib.sha256()
+  with path.open('wb') as f:
+   async for chunk in req.stream():
+    if f.tell()+len(chunk)>(4 if ext=='json' else 512)*1024**2:raise HTTPException(413,'Файл слишком большой')
+    h.update(chunk);f.write(chunk)
+  old=query(s,Job,u,'cs2').filter_by(digest=h.hexdigest(),status='ready').first()
+  if old:return old.id
+  j=Job(user=u.id,game='cs2',digest=h.hexdigest(),status='processing',data={});s.add(j);s.commit()
+  jobs.pool.submit(jobs.process,j.id,path);submitted=True
+  return j.id
+ finally:
+  if not submitted:shutil.rmtree(folder,ignore_errors=True);jobs.slots.release()
+def owned(s,u,jid):
+ j=query(s,Job,u,'cs2').filter_by(id=jid).first()
+ if not j:raise HTTPException(404,'Задание не найдено')
+ return j
+@app.get('/api/jobs/{jid}')
+def status(jid:str,u=Depends(user),s=Depends(session)):
+ j=owned(s,u,jid)
+ return dict(status=j.status,players={key:p['name'] for key,p in j.data.get('players',{}).items()})
+@app.post('/api/jobs/{jid}')
+def choose(jid:str,uid:str,u=Depends(user),s=Depends(session)):
+ data=owned(s,u,jid).data
+ if uid not in data.get('players',{}):raise HTTPException(400,'Выбери участника')
+ p=data['players'][uid]
+ bind(s,u,'cs2',uid,p['name'])
+ if query(s,Match,u,'cs2').filter_by(key=data['id']).first():raise HTTPException(409,'Матч уже добавлен')
+ save(s,u,'cs2',dict(**p,id=data['id'],time=int(time.time()),title=data['map'],mode='CS2'))
+ return update(s,u,'cs2')
+class Question(BaseModel):
+ q:str=Field(min_length=1,max_length=800)
+ mid:str=''
+@app.post('/api/{g}/coach')
+async def coach(g:Game,body:Question,u=Depends(user),s=Depends(session)):
+ st=state(g,u,s)
+ rows=st.pop('rows')
+ row=next((x for x in rows if x['id']==body.mid),rows[-1] if rows else None)
+ context={k:st[k] for k in ['dna','errors','drills']}
+ context.update(game=g,plans=st['plans'][:3],history=st['chat'][-3:],matches=[{k:x[k] for k in ('id','title','metrics','win')} for x in rows[-5:]],selected={**row,'rounds':row.get('rounds',[])[:12],'items':row.get('items',[])[:10]} if row else None)
+ async def generate():
+  answer=''
+  if st['ai']:
+   try:
+    async for part in remote.provider(context,body.q):
+     answer+=part;yield part
+   except Exception:yield 'Модель недоступна. Повтори позже.';return
+  else:
+   if not row:answer='Недостаточно данных. Добавь первый матч.'
+   else:
+    focus=next((x for x in st['dna'] if x['key'].lower() in body.q.lower()),next(iter(st['errors'] or st['dna']),None))
+    if focus:
+     k=focus['key']
+     answer=f"{row['title']} · #{row['id'][:10]} · {k} = {row['metrics'].get(k) if row['metrics'].get(k)!=None else 'нет данных'}. Среднее за {focus['n']} матчей — {focus['now']}. "
+     if focus['before']!=None:answer+=f"Раньше — {focus['before']}. "
+     if focus['n']<3:answer+='Выборка мала. '
+     answer+=st['drills'].get(k,'Сравни показатель на одной карте или герое и проверь командный вклад.')
+    else:answer='Недостаточно данных'
+   yield answer
+  if answer:
+   with Session.begin() as store:store.add(Chat(user=u.id,game=g,data=dict(q=body.q,answer=answer)))
+ return StreamingResponse(generate(),media_type='text/plain')
