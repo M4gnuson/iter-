@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from .db import (
     Session,
+    Task,
     Steam,
     User,
     Token,
@@ -18,7 +19,7 @@ from .db import (
     Plan,
     Journal,
 )
-from . import steam, remote
+from . import steam, remote, tasks as queue, coordinator
 from .jobs import Replay
 
 router = APIRouter()
@@ -35,10 +36,11 @@ def ready():
         with Session() as s:
             if (
                 s.execute(text("select version_num from alembic_version")).scalar()
-                != "002"
+                != "003"
             ):
                 raise ValueError()
             s.query(Steam.id).limit(1).all()
+            s.query(Task.id).limit(1).all()
     except Exception:
         raise HTTPException(503, "Database not ready")
     return {"status": "ready"}
@@ -145,7 +147,11 @@ def install(app):
             )
         return dict(
             games=games,
+            code_search=bool(
+                os.getenv("STEAM_API_KEY") and os.getenv("STEAM_ENCRYPTION_KEY")
+            ),
             local=bool(u.password),
+            auto=coordinator.configured(),
             steam=dict(
                 uid=link.id,
                 dota=steam.account(link.id),
@@ -209,6 +215,7 @@ def install(app):
             passwords.verify(u.password, body.password)
         except VerificationError:
             raise HTTPException(403, "Проверь пароль")
+        s.query(Task).filter_by(user=u.id).delete()
         s.query(Steam).filter_by(user=u.id).delete()
         s.query(Challenge).filter(
             Challenge.session.in_(s.query(Token.id).filter_by(user=u.id))
@@ -219,7 +226,7 @@ def install(app):
         s.query(Journal).filter(
             Journal.match.in_(s.query(Match.id).filter_by(user=u.id))
         ).delete(synchronize_session=False)
-        for cls in (Account, Match, Job, Plan, Chat):
+        for cls in (Task, Account, Match, Job, Plan, Chat):
             s.query(cls).filter_by(user=u.id).delete()
         s.delete(u)
         s.commit()
@@ -230,6 +237,15 @@ def install(app):
     @router.post("/api/connections/{game}/stop")
     def stop(game: Literal["dota", "cs2"], u=Depends(real), s=Depends(session)):
         a = query(s, Account, u, game).first()
+        query(s, Task, u, game).delete()
+        if not a and game == "dota":
+            link = attached(s, u)
+            a = Account(
+                game=game,
+                user=u.id,
+                data=dict(uid=steam.account(link.id), name=link.profile["name"]),
+            )
+            s.add(a)
         if a:
             a.data = dict(a.data, paused=True)
         if game == "cs2":
@@ -258,11 +274,59 @@ def install(app):
         bind(s, u, "dota", uid, name)
         for row in rows:
             save(s, u, "dota", row)
+        for row in rows[:3]:
+            queue.detail_task(s, u.id, row)
         return dict(
             **update(s, u, "dota"),
             added=len(ids) - old,
             more=len(rows) == 20 and (body.initial or not old) and body.offset < 480,
         )
+
+    @router.post("/api/sync")
+    def begin_sync(u=Depends(real), s=Depends(session)):
+        queue.refresh(s, u)
+        return {}
+
+    @router.get("/api/sync")
+    def sync_status(u=Depends(real), s=Depends(session)):
+        owned = s.query(Task).filter_by(user=u.id)
+        active = owned.filter(Task.status.in_(queue.ACTIVE)).count()
+        rows = (
+            owned.order_by(Task.status.in_(queue.ACTIVE).desc(), Task.due.desc())
+            .limit(30)
+            .all()
+        )
+
+        def info(t):
+            return dict(
+                id=t.id,
+                kind=t.kind,
+                game=t.game,
+                status=t.status,
+                mid=t.data.get("mid"),
+                added=t.data.get("added"),
+                error=t.data.get("error")
+                if t.status in ("failed", "unavailable", "retry")
+                else None,
+            )
+
+        return dict(
+            active=active,
+            auto=coordinator.configured(),
+            tasks=[info(t) for t in rows[:30]],
+        )
+
+    @router.post("/api/sync/{tid}/retry")
+    def retry(tid: str, u=Depends(real), s=Depends(session)):
+        t = s.query(Task).filter_by(id=tid, user=u.id).with_for_update().first()
+        if not t or t.status not in ("failed", "unavailable"):
+            raise HTTPException(404)
+        t.attempts = 0
+        t.due = queue.now()
+        t.status = "queued"
+        s.commit()
+        queue.wake.set()
+        return {}
 
     @router.post("/api/connect/token")
     def connect_token(req: Request, u=Depends(real), s=Depends(session)):

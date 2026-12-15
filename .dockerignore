@@ -14,3 +14,8 @@
 !migrations/
 !migrations/**/*.py
 **/__pycache__
+
+!gc/
+!gc/*.cjs
+!gc/package*.json
+gc/node_modules/

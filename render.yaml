@@ -11,5 +11,11 @@ services:
         value: "0"
       - key: CLI_ONLY
         value: "1"
+      - key: SERVER_REPLAYS
+        value: "0"
+      - key: LLM_MODEL
+        value: openai/gpt-oss-20b
+      - key: STEAM_ENCRYPTION_KEY
+        generateValue: true
       - key: DATABASE_URL
         sync: false

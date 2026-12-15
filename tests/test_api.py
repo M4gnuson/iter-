@@ -328,11 +328,13 @@ class Tests(unittest.TestCase):
     def upload(self, ext, blob):
         jid = self.c.post("/api/upload?ext=" + ext, content=blob).json()
         url = "/api/jobs/" + jid
-        for _ in range(300):
-            res = self.c.get(url).json()
+        for _ in range(175):
+            response = self.c.get(url)
+            response.raise_for_status()
+            res = response.json()
             if res["status"] != "processing":
                 return url, res
-            time.sleep(0.2)
+            time.sleep(2 if ext != "json" else 0.1)
         self.fail("worker timeout")
 
     def test_bad(self):
@@ -377,7 +379,7 @@ class Tests(unittest.TestCase):
                 200 if ext == "dem" else 409,
             )
         row = self.c.get("/api/cs2/state").json()["rows"][0]
-        self.assertEqual(row["metrics"]["ADR"], 119.7)
+        self.assertEqual(row["metrics"]["ADR"], 120.7)
         self.assertEqual(len(row["rounds"]), 10)
 
     def test_provider(self):
@@ -466,3 +468,224 @@ class Tests(unittest.TestCase):
         self.assertNotIn("private", json.dumps(contexts[0]))
         self.assertEqual(contexts[1]["untrusted_player_note"], note)
         self.assertNotIn("private", json.dumps(contexts[2]))
+
+    def test_time_provenance(self):
+        uid = "123"
+        doc = dict(
+            version=1,
+            id="f" * 64,
+            map="de_mirage",
+            players={
+                uid: dict(
+                    name="Test", metrics={"ADR": 90}, rounds=[], weapons={}, win=True
+                )
+            },
+        )
+        url, _ = self.upload("json", json.dumps(doc).encode())
+        mid = self.c.post(url + "?uid=123").json()["mid"]
+        state = lambda: self.c.get("/api/cs2/state").json()
+        row = state()["rows"][0]
+        self.assertIsNone(row["played_at"])
+        self.assertFalse(state()["dna"])
+        path = "/api/cs2/date/" + mid
+        self.assertEqual(self.c.post(path + "?played_at=123").status_code, 422)
+        when = int(time.time()) - 86400
+        self.assertEqual(self.c.post(path + f"?played_at={when}").status_code, 200)
+        saved = state()["rows"][0]
+        self.assertEqual(
+            (saved["time"], saved["time_source"], saved["imported_at"]),
+            (when, "manual", row["imported_at"]),
+        )
+        plan = self.c.post("/api/cs2/plan?key=ADR").json()
+        self.assertGreater(plan["after"], when)
+        self.c.post("/api/cs2/cancel-plan")
+        self.assertTrue(state()["plans"][0]["cancelled"])
+        self.assertEqual(self.c.post("/api/cs2/plan?key=ADR").status_code, 200)
+        self.assertEqual(self.c.post("/api/cs2/review/missing").status_code, 404)
+
+    def test_background_sync(self):
+        from backend import tasks
+        from backend.db import Session, Task
+
+        uid = "76561197960265772"
+        self.assertIn("welcome", self.callback(self.assertion(uid)))
+        with Session.begin() as s:
+            # Other tests share a database. Isolate claims from their queued fixtures.
+            s.query(Task).update(dict(due=int(time.time()) + 600))
+        self.c.post("/api/sync")
+        job = tasks.claim()
+        self.assertTrue(job)
+        self.assertFalse(tasks.claim())
+        with patch(
+            "backend.remote.page", return_value=("player", [demo("dota", 2, 123)])
+        ) as f:
+            tasks.work(job)
+            f.assert_called_once_with("44", 0)
+        data = self.c.get("/api/dota/state").json()
+        self.assertEqual(len(data["rows"]), 1)
+        self.assertEqual(data["rows"][0]["time_source"], "opendota")
+        mid = data["rows"][0]["id"]
+        self.assertEqual(
+            self.c.post(f"/api/dota/role/{mid}?role=support").status_code, 200
+        )
+        self.assertNotIn("GPM", self.c.get("/api/dota/state").json()["drills"])
+        job = tasks.claim()
+        self.c.post("/api/connections/dota/stop")
+        with self.assertRaises(tasks.Revoked):
+            tasks.work(job)
+        self.c.post("/api/sync")
+        self.assertEqual(self.c.get("/api/sync").json()["active"], 0)
+
+    def test_replay_task(self):
+        from backend import tasks, steam, coordinator
+        from backend.db import Session, Task
+        from cryptography.fernet import Fernet
+
+        uid = "76561197960265774"
+        self.callback(self.assertion(uid))
+        path = "/api/connections/cs2"
+        setup = dict(auth="test-private-code", code="CSGO" + "-ABCDE" * 5)
+        with Session.begin() as s:
+            s.query(Task).update(dict(due=int(time.time()) + 600))
+        with (
+            patch.dict(os.environ, STEAM_ENCRYPTION_KEY=Fernet.generate_key().decode()),
+            patch.object(steam, "next_code", return_value=None),
+        ):
+            self.assertEqual(self.c.post(path, json=setup).status_code, 200)
+            with patch.object(
+                coordinator, "lookup", side_effect=coordinator.Unavailable("Нет записи")
+            ):
+                tasks.tick()
+            info = self.c.get("/api/sync").json()["tasks"][0]
+            self.assertEqual(info["status"], "unavailable")
+            self.assertNotIn(setup["code"], str(info))
+            self.c.post("/api/sync/" + info["id"] + "/retry")
+            played = int(time.time()) - 900
+            data = dict(
+                id="a" * 64,
+                map="de_mirage",
+                players={uid: dict(name="Example", metrics={"ADR": 40})},
+            )
+            with (
+                patch.object(
+                    coordinator,
+                    "lookup",
+                    return_value=dict(id="42", played=played, url="test"),
+                ),
+                patch.object(coordinator, "download"),
+                patch("backend.jobs.parse_file", return_value=data),
+            ):
+                tasks.tick()
+            row = self.c.get("/api/cs2/state").json()["rows"][0]
+            self.assertEqual((row["source"], row["played_at"]), ("gc", played))
+            self.assertEqual(
+                self.c.post(
+                    "/api/cs2/date/" + row["id"] + f"?played_at={played}"
+                ).status_code,
+                409,
+            )
+        for url in [
+            "https://localhost/",
+            "https://replay1.valve.net.invalid/730/123456789.dem",
+        ]:
+            with self.assertRaises(coordinator.Unavailable):
+                coordinator.download(url, Path("."))
+
+    def test_controls(self):
+        for g, adapter in games.items():
+            rows = [demo(g, i, i) for i in range(10)]
+            key = "FD%" if g == "cs2" else "D/10"
+            plan = adapter.start(rows, key, 10)
+            future = []
+            for i in range(plan["length"]):
+                metrics = {key: 0, **plan["controls"]}
+                future.append(
+                    dict(
+                        rows[-1],
+                        id=str(200 + i),
+                        time=plan["after"] + 1 + i,
+                        metrics=metrics,
+                    )
+                )
+            self.assertEqual(adapter.progress(plan, future[:1])["status"], "В работе")
+            self.assertEqual(
+                adapter.progress(plan, future)["status"], "Закрепить результат"
+            )
+            for x in future:
+                x["metrics"][key] = 100
+            self.assertEqual(
+                adapter.progress(plan, future)["status"], "Повторить тренировку"
+            )
+            for x in future:
+                x["metrics"].pop(adapter.guard, None)
+            self.assertIn("Предварительно", adapter.progress(plan, future)["status"])
+            self.assertEqual(
+                adapter.progress(plan, [dict(x, mode="other") for x in future])[
+                    "count"
+                ],
+                0,
+            )
+
+    def test_coach_validation(self):
+        from backend import coach
+        import httpx, asyncio
+        from pydantic import ValidationError
+
+        data = dict(
+            interpretation="Что проверишь в следующей игре?",
+            action="Проверь обзор перед переходом.",
+            caveat="Пока слишком мало наблюдений.",
+        )
+        for invalid in [
+            dict(evidence="F9"),
+            dict(evidence="F1", action="Ты погиб в раунде 18"),
+        ]:
+            with self.assertRaises(ValidationError):
+                coach.Advice.model_validate({**data, **invalid})
+        rows = [demo("cs2", i, i) for i in range(10)]
+        report = coach.build("cs2", rows, rows[4]["id"], [])
+        self.assertNotIn(
+            rows[-1]["id"], [p["mid"] for f in report["facts"] for p in f["points"]]
+        )
+        for status in (401, 403, 429):
+            with (
+                patch("httpx.AsyncClient.post", return_value=httpx.Response(status)),
+                self.assertRaises(coach.ProviderError),
+            ):
+                asyncio.run(coach.generate(report, "cs2"))
+
+    def test_auto_key_format(self):
+        from backend.steam import cipher
+
+        with patch.dict(os.environ, STEAM_ENCRYPTION_KEY=secrets.token_hex(32)):
+            self.assertEqual(cipher().decrypt(cipher().encrypt(b"test")), b"test")
+
+    def test_incomplete_stream_and_undated_match(self):
+        self.assertEqual(self.c.post("/api/cs2/review/missing").status_code, 404)
+        doc = dict(
+            version=1,
+            id="f" * 64,
+            map="de_mirage",
+            players={
+                "123": dict(
+                    name="test", metrics={"ADR": 90}, rounds=[], weapons={}, win=None
+                )
+            },
+        )
+        path, _ = self.upload("json", json.dumps(doc).encode())
+        self.c.post(path + "?uid=123").raise_for_status()
+
+        async def broken(*args):
+            yield "unsupported 999"
+            raise ValueError()
+
+        with (
+            patch("backend.remote.enabled", return_value=True),
+            patch("backend.remote.provider", broken),
+        ):
+            r = self.c.post("/api/cs2/coach", json={"q": "Что улучшить?"})
+        self.assertNotIn("999", r.text)
+        self.assertIn("90", r.text)
+        self.assertEqual(
+            r.text, self.c.get("/api/cs2/state").json()["chat"][-1]["answer"]
+        )

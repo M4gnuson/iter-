@@ -1,3 +1,4 @@
+import { Header, Prefs, ReviewPanel, Sync } from "./Core";
 import { Evolution, Stories } from "./History";
 import { Connections } from "./Connections";
 import { Passport } from "./Passport";
@@ -118,12 +119,20 @@ export default function Workspace({
         {error ? (
           <>
             <p role="alert">{error}</p>
+            <button className="btn black" onClick={() => run(load)}>
+              Повторить подключение
+            </button>
             <a href="#/login">
               Войти <ArrowUpRight size="1em" />
             </a>
           </>
         ) : (
-          <div className="skeleton" />
+          <>
+            <p role="status">
+              Подключаемся к ITER. Первый запуск сервера может занять минуту.
+            </p>
+            <div className="skeleton" />
+          </>
         )}
       </div>
     );
@@ -137,8 +146,11 @@ export default function Workspace({
     location.hash = url + "match/" + mid;
   };
   const selected = rows.find((x) => x.id === id);
+  const current = selected || rows.at(-1);
+  const props = { game, s, reload: load };
+  const dated = show.filter((r) => r.time);
   const metric = axis || s.dna[0]?.key;
-  const plan = s.plans.find((x) => x.count < (x.length ?? 5));
+  const plan = s.plans.find((x) => !x.cancelled && x.count < (x.length ?? 5));
   const drills = Object.keys(s.drills).filter((k) =>
     s.dna.some(
       (x) =>
@@ -215,11 +227,11 @@ export default function Workspace({
             onClick={() => A(x.key)}
           >
             {x.key}
-            <b>{overview ? x.now : average(show, x.key)}</b>
+            <b>{overview ? x.now : average(dated, x.key)}</b>
           </button>
         ))}
       </div>
-      <Chart key={metric} rows={show} metric={metric} select={match} />
+      <Chart key={metric} rows={dated} metric={metric} select={match} />
     </>
   );
   const start = () =>
@@ -228,7 +240,7 @@ export default function Workspace({
       await load();
     });
   const training = (
-    <div className="stack">
+    <div className={page === "training" ? "stack practice" : "stack"}>
       <h3>
         {plan
           ? plan.key + " · " + plan.count + "/" + (plan.length ?? 5)
@@ -244,17 +256,50 @@ export default function Workspace({
         <>
           <p>{plan.exercise}</p>
           <progress max={plan.length ?? 5} value={plan.count} />
-          <p>
-            База {plan.now} → цель {plan.target} · сейчас {plan.result ?? "—"}
-          </p>
+          <div className="aim">
+            {[
+              ["База", plan.now],
+              ["Цель", plan.target],
+              ["Сейчас", plan.result ?? "—"],
+            ].map(([label, v]) => (
+              <span key={label}>
+                {label}
+                <b>{v}</b>
+              </span>
+            ))}
+          </div>
+          {plan.evaluated?.map((mid) => (
+            <a href={url + "match/" + mid} key={mid}>
+              Учтён матч #{mid.slice(0, 8)} ↗
+            </a>
+          ))}
           <p>
             Проверяем среднее следующих матчей ({plan.length ?? 5})
             {plan.context ? " на " + plan.context : ""}
             {plan.mode ? " · режим " + plan.mode : ""}
-            {plan.lane ? " · линия " + plan.lane : ""} и командный вклад (
-            {game === "cs2" ? "KAST%" : "KP%"}). До завершения оценка
-            предварительная.
+            {plan.lane ? " · линия " + plan.lane : ""} и контрольные показатели
+            ·{" "}
+            {Object.keys(plan.controls ?? {}).join(", ") ||
+              (game === "cs2" ? "KAST%" : "KP%")}
+            . {plan.role ? "Подтверди ту же роль в новых матчах. " : ""}До
+            завершения оценка предварительная. Игры без даты не учитываются.
           </p>
+          <button
+            disabled={busy}
+            onClick={() => {
+              if (
+                confirm(
+                  "Остановить тренировку и сохранить результат в истории?",
+                )
+              )
+                run(async () => {
+                  await api(game + "/cancel-plan", {});
+                  await load();
+                });
+            }}
+          >
+            Остановить тренировку
+          </button>
         </>
       ) : (
         <>
@@ -270,6 +315,9 @@ export default function Workspace({
                 ))}
               </select>
               <p>{s.drills[target]}</p>
+              {s.errors.find((x) => x.key === target) && (
+                <a href={url + "errors"}>Почему выбрана эта цель ↗</a>
+              )}
               <button className="btn hot" disabled={busy} onClick={start}>
                 Начать тренировку <ArrowRight />
               </button>
@@ -294,8 +342,8 @@ export default function Workspace({
             Добавить демо-матч
           </button>
         ) : (
-          <a href={url + "upload"}>
-            Загрузить матч <ArrowUpRight size="1em" />
+          <a href={url + "connections"}>
+            Обновить матчи <ArrowUpRight size="1em" />
           </a>
         ))}
     </div>
@@ -303,7 +351,7 @@ export default function Workspace({
   const history = (
     <>
       {s.plans
-        .filter((p) => p.count >= (p.length ?? 5))
+        .filter((p) => p.cancelled || p.count >= (p.length ?? 5))
         .map((p, i) => (
           <div className="row" key={i}>
             {date(p.started)} · {p.key} · {p.now} → {p.result} (цель {p.target})
@@ -321,7 +369,11 @@ export default function Workspace({
             <a
               href={url + pages[i]}
               key={i}
-              aria-current={page === pages[i] ? "page" : undefined}
+              aria-current={
+                (page === "match" ? "matches" : page) === pages[i]
+                  ? "page"
+                  : undefined
+              }
             >
               <Icon size={19} />
               {titles[i]}
@@ -342,7 +394,17 @@ export default function Workspace({
             <Upload /> Импорт матчей
           </a>
         </div>
-        <h1>{titles[pages.indexOf(page)]}</h1>
+        {page === "match" && selected ? (
+          <Header key={selected.id} {...props} r={selected} />
+        ) : (
+          <h1>{titles[pages.indexOf(page)]}</h1>
+        )}
+        {!s.demo && <Sync game={game} page={page} reload={load} />}
+        {page === "match" && !selected && (
+          <p role="alert">
+            Матч недоступен. <a href={url + "matches"}>К истории ↗</a>
+          </p>
+        )}
         {error && <p role="alert">{error}</p>}
         {page === "connections" ? (
           <Connections
@@ -363,6 +425,7 @@ export default function Workspace({
               Игровой аккаунт · {s.account?.name || "Подключение"}{" "}
               <ArrowUpRight size="1em" />
             </a>
+            <Prefs {...props} />
             <p>{s.ai ? "ИИ включён" : "Рекомендации по правилам"}</p>
             <button className="btn black" onClick={() => run(logout)}>
               Выйти
@@ -376,18 +439,21 @@ export default function Workspace({
             />
           </div>
         ) : page === "coach" ? (
-          <Coach game={game} s={s} reload={load} mid={id} />
+          <>
+            {current && <ReviewPanel {...props} key={current.id} r={current} />}
+            <Coach game={game} s={s} reload={load} mid={current?.id} />
+          </>
         ) : !rows.length ? (
           <div className="empty">
             <h3>Первая итерация</h3>
             <p>
-              Подключи{" "}
-              {game === "cs2"
-                ? "CS2 через файл реплея"
-                : "публичный профиль Dota 2"}
-              , чтобы получить разбор игры.
+              Привяжи Steam и выбери игру. После первого матча здесь появятся
+              разбор и упражнение.
             </p>
-            <a className="btn hot" href={url + "upload"}>
+            <a className="btn hot" href={url + "connections"}>
+              Подключить игру <ArrowUpRight />
+            </a>
+            <a href={url + "upload"}>
               Добавить матч <ArrowUpRight size="1em" />
             </a>
           </div>
@@ -395,6 +461,9 @@ export default function Workspace({
           <>
             {overview && (
               <>
+                {current && (
+                  <ReviewPanel {...props} key={current.id} r={current} />
+                )}
                 <div className="feature">
                   <div>{trends}</div>
                   <div className="portrait">
@@ -422,7 +491,7 @@ export default function Workspace({
                 {trends}
                 <Evolution
                   key={filter + "/" + mode}
-                  rows={show}
+                  rows={dated}
                   dna={s.dna}
                   plans={s.plans}
                   game={game}
@@ -532,16 +601,20 @@ function Detail({
   busy: boolean;
 }) {
   return (
-    <div className="stack">
-      <h3>
-        {r.title} · {date(r.time)}
-      </h3>
-      <p>
-        #{r.id.slice(0, 12)} ·{" "}
-        {r.win == null ? "Без результата" : r.win ? "Победа" : "Поражение"}{" "}
-        {r.minutes && " · " + r.minutes + " мин"}{" "}
-        {r.lane && " · Линия " + r.lane}
-      </p>
+    <div className="stack match-detail">
+      <details>
+        <summary>Источник и время обработки</summary>
+        <p>
+          #{r.id.slice(0, 12)} · импорт{" "}
+          {r.imported_at
+            ? new Date(r.imported_at * 1000).toLocaleString("ru")
+            : "—"}{" "}
+          · анализ{" "}
+          {r.analyzed_at
+            ? new Date(r.analyzed_at * 1000).toLocaleString("ru")
+            : "—"}
+        </p>
+      </details>{" "}
       {detail && (
         <>
           <p>
@@ -563,11 +636,14 @@ function Detail({
         game={url.includes("cs2") ? "cs2" : "dota"}
       />
       {journal}
+      <h3>Показатели матча</h3>
       <div className="metrics">
         {Object.entries(r.metrics).map(([k, v]) => (
           <div key={k}>
             {k}
-            <b>{v ?? "Недостаточно данных"}</b>
+            <b>
+              {v == null ? "Недостаточно данных" : Math.round(v * 100) / 100}
+            </b>
           </div>
         ))}
       </div>

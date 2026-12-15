@@ -14,3 +14,10 @@
 - public/links.webp, docs/connections-concept.webp и docs/login-concept.webp — оригинальные изображения для проекта, созданы с OpenAI ImageGen. Экранные снимки docs/hub*, docs/login1440.webp и docs/login390.webp получены в Chromium. Клавиша и логотип сохранены из первой версии.
 - Steam и названия игр принадлежат правообладателям. Используются для обозначения совместимости. Аватар загружается по URL Steam Web API при наличии, в репозиторий не включён. Ресурсы карт и модели игр не распространяются.
 - Технические источники — [Steamworks](https://partner.steamgames.com/doc/features/auth), [справка Steam](https://help.steampowered.com/en/wizard/HelpWithGameIssue/?appid=730&issueid=128), [OpenID 2.0](https://openid.net/specs/openid-authentication-2_0.html), [node-globaloffensive](https://github.com/DoctorMcKay/node-globaloffensive), [OpenDota](https://github.com/odota/core). Сторонний код Game Coordinator не включён.
+
+## Core Experience
+
+- [steam-user](https://github.com/DoctorMcKay/node-steam-user), [globaloffensive](https://github.com/DoctorMcKay/node-globaloffensive) и [csgo-sharecode](https://github.com/akiver/csgo-sharecode) — MIT. Версии и зависимости зафиксированы в gc/package-lock.json.
+- Изучены [cs2-demo-fetcher](https://github.com/aznan-triks/cs2-demo-fetcher) (Unlicense), [cs2-gc](https://github.com/yugosativa/cs2-gc) (MIT/Apache-2.0) и [CS-Demo-Manager](https://github.com/akiver/CS-Demo-Manager) (MIT). Исходники этих проектов в приложение не включены.
+- [awpy-fixtures](https://github.com/pnxenopoulos/awpy-fixtures) — тестовые DEM и открытый манифест контрольных результатов, без перераспространения записей. Имена участников не публикуются. Скриншоты сделаны локально на проверяемых данных. Эскиз docs/core-concept.webp создан с ImageGen, интерфейс реализован на React и CSS.
+- [Groq API](https://console.groq.com/docs/structured-outputs) и [лимиты](https://console.groq.com/docs/rate-limits). Подбор упражнений — авторские эвристики ITER. Ответы стороннего сервиса подчиняются его условиям.

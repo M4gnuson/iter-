@@ -1,5 +1,12 @@
 export type Game = "cs2" | "dota";
 export type Match = {
+  role?: string;
+  complete?: boolean;
+  source: string;
+  time_source: string;
+  played_at?: number | null;
+  analyzed_at?: number;
+  imported_at?: number;
   title: string;
   time: number;
   mode: string;
@@ -25,6 +32,11 @@ export type Axis = {
   sign: number;
 };
 export type Plan = Axis & {
+  short?: boolean;
+  evaluated?: string[];
+  cancelled?: boolean;
+  controls?: Record<string, number>;
+  role?: string;
   context?: string;
   length?: number;
   mode?: string;
@@ -47,7 +59,11 @@ export type State = {
   notes: Record<string, Note>;
   demo: boolean;
   cli_only?: boolean;
-  account: null | { uid: string; name: string };
+  account: null | {
+    uid: string;
+    name: string;
+    preferences?: { goal: string; role: string; favorite: string };
+  };
   name: string;
   version: string;
   rows: Match[];
@@ -62,7 +78,7 @@ export type State = {
   drills: Record<string, string>;
   plans: Plan[];
   ai: boolean;
-  chat: { q: string; answer: string; mid?: string }[];
+  chat: { mode?: string; q: string; answer: string; mid?: string }[];
 };
 export const base = (import.meta.env.VITE_API_URL || "") + "/api/";
 export const headers = (): Record<string, string> =>
@@ -96,10 +112,12 @@ export async function api(path: string, body?: object, method?: string) {
   return (await call(path, body, undefined, method)).json();
 }
 export const date = (time: number) =>
-  new Date(time * 1000).toLocaleDateString("ru", {
-    day: "numeric",
-    month: "short",
-  });
+  !time
+    ? "Без даты"
+    : new Date(time * 1000).toLocaleDateString("ru", {
+        day: "numeric",
+        month: "short",
+      });
 export function send(file: File, tick: (v: number) => void): Promise<string> {
   return new Promise((resolve, reject) => {
     const ext = file.name

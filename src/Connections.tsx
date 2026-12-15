@@ -19,6 +19,8 @@ type GameData = {
   };
 };
 type Info = {
+  auto: boolean;
+  code_search: boolean;
   steam: null | {
     uid: string;
     dota: string;
@@ -91,7 +93,7 @@ export function Connections({
       provider: string;
       model: string;
     }>();
-  const [ticket, T] = useState("");
+
   const cancel = useRef<AbortController | null>(null);
   async function run(fn: () => Promise<void>) {
     E("");
@@ -115,21 +117,20 @@ export function Connections({
     }
   }
   useEffect(() => {
-    if (!demo)
-      api("connections")
-        .then((d: Info) => {
-          D(d);
-          if (
-            welcome &&
-            d.steam &&
-            d.games.dota.account &&
-            !d.games.dota.account.paused
-          ) {
-            void run(() => sync(false));
-          }
-        })
-        .catch((e) => E(String(e)));
-    return () => cancel.current?.abort();
+    const refresh = () => {
+      if (!demo)
+        api("connections")
+          .then((d: Info) => {
+            D(d);
+          })
+          .catch((e) => E(String(e)));
+    };
+    refresh();
+    window.addEventListener("iter-sync", refresh);
+    return () => {
+      window.removeEventListener("iter-sync", refresh);
+      cancel.current?.abort();
+    };
   }, []);
   async function sync(initial: boolean) {
     const ctrl = new AbortController();
@@ -164,8 +165,14 @@ export function Connections({
       r.added
         ? "Обнаружено матчей — " +
             r.added +
-            ". Для анализа загрузи DEM или JSON."
-        : "Новых кодов нет",
+            (data?.auto
+              ? ". Запросим доступные записи."
+              : ". Автозагрузка на сервере выключена.")
+        : form
+          ? data?.auto
+            ? "Коды приняты. Проверяем доступность записи."
+            : "Доступ подтверждён. Новых кодов пока нет."
+          : "Новых кодов нет",
     );
   }
   const feedback = (
@@ -308,32 +315,6 @@ export function Connections({
           </details>
         )}
         {feedback}
-        {steam && (
-          <>
-            <h3>ITER Connect</h3>
-            <p>
-              Разреши загрузку одного JSON за 10 минут. Участник определяется по
-              твоему SteamID. Никому не передавай код.
-            </p>
-            <button
-              className="btn"
-              disabled={busy}
-              onClick={() =>
-                run(async () => T((await api("connect/token", {})).ticket))
-              }
-            >
-              Получить одноразовый код
-            </button>
-            {ticket && (
-              <input
-                aria-label="Одноразовый код"
-                readOnly
-                value={ticket}
-                onFocus={(e) => e.target.select()}
-              />
-            )}
-          </>
-        )}
         <h3>Диагностика тренера</h3>
         <button
           className="btn"
@@ -384,8 +365,8 @@ export function Connections({
         <div className="welcome">
           <h3>С чего начнём?</h3>
           <p>
-            Выбери игру ниже или начни с обеих. Загрузим историю Dota 2 и
-            откроем настройку кодов CS2.
+            Открытые матчи Dota 2 проверяем автоматически. Для CS2 один раз
+            укажи коды истории из Steam.
           </p>
           <button
             disabled={busy}
@@ -394,10 +375,9 @@ export function Connections({
               document
                 .querySelector("details.discipline")
                 ?.setAttribute("open", "");
-              run(() => sync(!data.games.dota.count));
             }}
           >
-            Обе игры
+            Настроить CS2
           </button>
         </div>
       )}
@@ -434,10 +414,17 @@ export function Connections({
               ) : cs ? (
                 <>
                   <p>
-                    Steam сообщает коды матчей. Для анализа понадобится запись.
+                    {data.auto
+                      ? "После подключения ITER запросит у Steam доступные записи."
+                      : "На этом сервере доступен только поиск кодов. Для разбора нужна запись."}{" "}
                     Обнаружено по кодам — {steam.found}.
                   </p>
-                  {connected ? (
+                  {!data.code_search ? (
+                    <p>
+                      Поиск матчей Steam выключен. Для подключения владельцу
+                      сервиса нужно настроить ключи Steam.
+                    </p>
+                  ) : connected ? (
                     <button
                       className="btn black"
                       disabled={busy}

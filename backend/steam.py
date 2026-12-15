@@ -1,6 +1,6 @@
 """Steam OpenID direct verification, fixed-endpoint Web API clients."""
 
-import hashlib, os, re, secrets, time, json
+import base64, hashlib, os, re, secrets, time, json
 from urllib.parse import urlencode, urlsplit
 from datetime import datetime
 import httpx
@@ -193,7 +193,11 @@ def profile(uid):
 
 def cipher():
     try:
-        return Fernet(os.environ["STEAM_ENCRYPTION_KEY"])
+        raw = os.environ["STEAM_ENCRYPTION_KEY"]
+        # Render Blueprint generateValue provides 256 random bits as hex.
+        if re.fullmatch(r"[a-fA-F0-9]{64}", raw):
+            return Fernet(base64.urlsafe_b64encode(bytes.fromhex(raw)))
+        return Fernet(raw)
     except (ValueError, KeyError):
         raise HTTPException(503, "Не настроен ключ шифрования")
 
@@ -246,6 +250,20 @@ def scan(s, link, setup):
             raise HTTPException(409, "Подключи коды повторно")
     else:
         raise HTTPException(400, "Сначала подключи коды")
+    from .tasks import enqueue
+
+    def remember(code):
+        enqueue(
+            s,
+            link.user,
+            "cs2",
+            "replay",
+            digest(code),
+            dict(code=box.encrypt(code.encode()).decode()),
+        )
+
+    if setup:
+        remember(known)
     seen = list(link.history or [])
     added = 0
     for _ in range(5):
@@ -256,6 +274,7 @@ def scan(s, link, setup):
         if ref in seen or code == known:
             break
         known = code
+        remember(code)
         seen.append(ref)
         added += 1
         time.sleep(0.25)

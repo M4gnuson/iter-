@@ -19,6 +19,7 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
+      - run: npm ci --prefix gc --ignore-scripts && npm --prefix gc test
       - run: npm ci && npm run build
         env:
           VITE_API_URL: ${{ vars.VITE_API_URL }}
@@ -68,3 +69,16 @@ jobs:
       - run: |
           python -m alembic upgrade head
           python -c "from fastapi.testclient import TestClient; from backend.main import app; c=TestClient(app); assert c.get('/ready').status_code==200 and c.post('/api/demo').status_code==200 and len(c.get('/api/cs2/state').json()['rows'])==10"
+  production-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          docker build -t iter:test .
+          docker run -d --name iter -p 127.0.0.1:8137:8137 -e PORT=8137 -e PRODUCTION=1 -e PUBLIC_URL=https://iter.example -e CLI_ONLY=1 iter:test
+          trap 'docker logs iter; docker stop iter' EXIT
+          curl -fsS --retry 30 --retry-all-errors --max-time 5 --retry-delay 2 http://127.0.0.1:8137/ready
+          curl -fsS http://127.0.0.1:8137/health
+          curl -fsS http://127.0.0.1:8137/ | grep 'id="root"'
+          curl -fsS -X POST -H 'Origin: https://iter.example' -d '{}' http://127.0.0.1:8137/api/demo
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://example.net' -d '{}' http://127.0.0.1:8137/api/demo)" = 403

@@ -102,3 +102,18 @@ class Challenge(Base):
     binding = Column(String)
     session = Column(String)
     purpose = Column(String)
+
+
+class Task(Base):
+    __tablename__ = "sync_tasks"
+    id = pk()
+    user = owner()
+    game = Column(String, nullable=False)
+    kind = Column(String, nullable=False)
+    ref = Column(String, nullable=False)
+    status = Column(String, nullable=False, index=True)
+    data = Column(JSON, nullable=False)
+    attempts = Column(Integer, nullable=False, default=0)
+    due = Column(Integer, nullable=False, default=lambda: int(time.time()), index=True)
+    lease = Column(String)
+    __table_args__ = (UniqueConstraint("user", "game", "kind", "ref"),)
