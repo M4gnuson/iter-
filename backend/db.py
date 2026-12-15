@@ -1,44 +1,78 @@
-import os,time,secrets
+import os, time, secrets
 from dotenv import load_dotenv
-from sqlalchemy import create_engine,Column,String,Integer,JSON,ForeignKey,UniqueConstraint
-from sqlalchemy.orm import declarative_base,sessionmaker
+from sqlalchemy import (
+    create_engine,
+    Column,
+    String,
+    Integer,
+    JSON,
+    ForeignKey,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import declarative_base, sessionmaker
+
 load_dotenv()
-url=os.getenv('DATABASE_URL') or 'sqlite:///iter.db'
-if url.startswith(('postgres://','postgresql://')):url='postgresql+psycopg://'+url.split('://',1)[1]
-db=create_engine(url,pool_pre_ping=True)
-Session=sessionmaker(db,expire_on_commit=False)
-Base=declarative_base()
-def pk():return Column(String,primary_key=True,default=lambda:secrets.token_hex(16))
-def owner():return Column(String,ForeignKey('users.id'),index=True,nullable=False)
+url = os.getenv("DATABASE_URL") or "sqlite:///iter.db"
+if url.startswith(("postgres://", "postgresql://")):
+    url = "postgresql+psycopg://" + url.split("://", 1)[1]
+db = create_engine(url, pool_pre_ping=True)
+Session = sessionmaker(db, expire_on_commit=False)
+Base = declarative_base()
+
+
+def pk():
+    return Column(String, primary_key=True, default=lambda: secrets.token_hex(16))
+
+
+def owner():
+    return Column(String, ForeignKey("users.id"), index=True, nullable=False)
+
+
 class User(Base):
- __tablename__='users'
- id=pk()
- name=Column(String,unique=True)
- password=Column(String)
+    __tablename__ = "users"
+    id = pk()
+    name = Column(String, unique=True)
+    password = Column(String)
+
+
 class Token(Base):
- __tablename__='sessions'
- id=pk()
- user=owner()
- expires=Column(Integer)
+    __tablename__ = "sessions"
+    id = pk()
+    user = owner()
+    expires = Column(Integer)
+
+
 class Record:
- id=pk()
- user=owner()
- game=Column(String)
- data=Column(JSON)
- created=Column(Integer,default=lambda:int(time.time()))
-class Match(Record,Base):
- __tablename__='matches'
- key=Column(String)
- __table_args__=(UniqueConstraint('user','game','key'),)
-class Account(Record,Base):
- __tablename__='accounts'
- __table_args__=(UniqueConstraint('user','game'),)
-class Plan(Record,Base):
- __tablename__='plans'
-class Chat(Record,Base):
- __tablename__='dialogs'
-class Job(Record,Base):
- __tablename__='jobs'
- status=Column(String)
- digest=Column(String)
+    id = pk()
+    user = owner()
+    game = Column(String)
+    data = Column(JSON)
+    created = Column(Integer, default=lambda: int(time.time()))
+
+
+class Match(Record, Base):
+    __tablename__ = "matches"
+    key = Column(String)
+    __table_args__ = (UniqueConstraint("user", "game", "key"),)
+
+
+class Account(Record, Base):
+    __tablename__ = "accounts"
+    __table_args__ = (UniqueConstraint("user", "game"),)
+
+
+class Plan(Record, Base):
+    __tablename__ = "plans"
+
+
+class Chat(Record, Base):
+    __tablename__ = "dialogs"
+
+
+class Job(Record, Base):
+    __tablename__ = "jobs"
+    status = Column(String)
+    digest = Column(String)
+
+
 Base.metadata.create_all(db)

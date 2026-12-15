@@ -1,0 +1,8 @@
+# Источники
+
+- Изображения key.webp, player.webp и эскиз docs/concept.webp созданы для ITER с помощью OpenAI ImageGen. Условия использования OpenAI для сгенерированного контента. Логотип, стрелки знака, график и отпечаток разработаны в проекте. docs/view* и docs/dash* — снимки работающего приложения.
+- [Manrope](https://github.com/googlefonts/manrope) и [Golos Text](https://github.com/googlefonts/golos-text) поставляются через Fontsource. SIL OFL 1.1. Копии лицензий находятся в public.
+- [Lucide](https://lucide.dev/) — ISC и MIT для производных Feather. См. public/Lucide-LICENSE.txt.
+- [demoparser](https://github.com/LaihoE/demoparser) — MIT. Тестовая запись src/parser/test_demo.dem загружается отдельно из репозитория автора, не распространяется в ITER. Проверена версия Python demoparser2 0.42.2.
+- [OpenDota](https://api.opendota.com/api) — внешний API по условиям сервиса. Публичные ответы и реальные реплеи не входят в репозиторий. Имена игр и товарные знаки принадлежат правообладателям. Проект не аффилирован с Valve.
+- [Frontend App Builder](https://github.com/openai/plugins/tree/main/plugins/build-web-apps/skills/frontend-app-builder) сохранён как инструкция для разработки по просьбе владельца. Условия исходного репозитория OpenAI. Скриншоты Rocketbank использованы как визуальный ориентир и не распространяются.
