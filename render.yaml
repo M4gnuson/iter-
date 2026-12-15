@@ -3,8 +3,11 @@ services:
     name: iter
     runtime: docker
     plan: free
-    healthCheckPath: /ready
+    # Keep the idle probe independent of Neon scale-to-zero.
+    healthCheckPath: /health
     envVars:
+      - key: MALLOC_ARENA_MAX
+        value: "2"
       - key: PRODUCTION
         value: "1"
       - key: CROSS_SITE

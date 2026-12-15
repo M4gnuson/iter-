@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from .engine import dota
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=8)
 def fetch(path, bucket):
     try:
         for delay in (0.5, 1, 0):

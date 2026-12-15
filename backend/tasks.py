@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import secrets, time, tempfile, threading
 from pathlib import Path
 from fastapi import HTTPException
+from sqlalchemy import event, func
 from .db import Session, Task, Steam, User, Match, Account
 from . import coordinator, steam, remote, jobs
 from .timeline import clock_fields
@@ -264,17 +265,37 @@ def tick():
     return True
 
 
+@event.listens_for(Session, "before_flush")
+def track_pending(session, *_):
+    if any(isinstance(row, Task) for row in (*session.new, *session.dirty)):
+        session.info["notify_worker"] = True
+
+
+@event.listens_for(Session, "after_commit")
+def notify_worker(session):
+    # A worker awakened before COMMIT can miss an uncommitted enqueue.
+    if session.info.pop("notify_worker", False):
+        wake.set()
+
+
+def idle_timeout():
+    # One Render instance. Wake on commit or when a retry/lease becomes due.
+    with Session() as s:
+        due = s.query(func.min(Task.due)).filter(Task.status.in_(ACTIVE)).scalar()
+    return max(1, min(1800, due - now())) if due is not None else 1800
+
+
 def run():
     while not stop.is_set():
+        wake.clear()
         try:
             if tick():
                 stop.wait(1)
                 continue
+            wake.wait(idle_timeout())
         except Exception:
-            # Lost DB connections release leases automatically after timeout.
-            stop.wait(5)
-        wake.wait(4)
-        wake.clear()
+            # Retry a lost connection without a tight loop.
+            stop.wait(15)
 
 
 @asynccontextmanager

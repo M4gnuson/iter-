@@ -1,3 +1,4 @@
+import { projectReplay } from "./projectReplay";
 import { useEffect, useRef, useState } from "react";
 import { Upload, ArrowUpRight } from "lucide-react";
 import { api, call, send, type State, type Game } from "./api";
@@ -21,17 +22,25 @@ export function Import({ game, s, reload }: Props) {
       B(false);
     }
   }
+  const [reading, setReading] = useState<AbortController>();
+  useEffect(() => () => reading?.abort(), [reading]);
   function upload(file?: File) {
     if (!file || busy) return;
-    if (s.cli_only && !file.name.toLowerCase().endsWith(".json")) {
-      M(
-        "На сервере выключен разбор DEM. Можно восстановить резервную копию JSON.",
-      );
-      return;
-    }
+    if (!/\.(dem(\.gz)?|json|dem\.bz2)$/i.test(file.name))
+      return M("Проверь формат файла");
     run(async () => {
       P({});
-      const id = await send(file, (x) => M("Загрузка · " + x + "%"));
+      let payload = file;
+      if (s.cli_only && !/\.json$/i.test(file.name)) {
+        const ctrl = new AbortController();
+        setReading(ctrl);
+        try {
+          payload = await projectReplay(file, M, ctrl.signal);
+        } finally {
+          setReading(undefined);
+        }
+      }
+      const id = await send(payload, (x) => M("Загрузка · " + x + "%"));
       J(id);
       M("Разбираем реплей…");
       for (let i = 0; i < 175; i++) {
@@ -94,17 +103,17 @@ export function Import({ game, s, reload }: Props) {
             <Upload />
             <b>
               {s.cli_only
-                ? "Восстановить резервную копию"
+                ? "Открой реплей в браузере"
                 : "Перетащи реплей или выбери файл"}
             </b>
             <span>
               {s.cli_only
-                ? "Разбор DEM выключен · резервный JSON до 4 МБ"
+                ? ".dem, .dem.gz или .dem.bz2 до 512 МиБ после распаковки · JSON до 4 МиБ"
                 : ".dem, .dem.gz, .dem.bz2 до 512 МБ или JSON до 4 МБ"}
             </span>
             <input
               type="file"
-              accept={s.cli_only ? ".json" : ".dem,.gz,.bz2,.json"}
+              accept=".dem,.gz,.bz2,.json"
               disabled={busy}
               onChange={(e) => {
                 upload(e.target.files?.[0]);
@@ -112,6 +121,18 @@ export function Import({ game, s, reload }: Props) {
               }}
             />
           </label>
+          {reading && (
+            <button className="btn" onClick={() => reading.abort()}>
+              Остановить разбор
+            </button>
+          )}
+          {s.cli_only && (
+            <p>
+              Запись остаётся на устройстве. Сервер получит игровые события,
+              имена и Steam ID участников. Для длинных матчей лучше использовать
+              компьютер.
+            </p>
+          )}
           <a href="#/app/cs2/connections">Настроить поиск матчей Steam ↗</a>
           <p>
             Первый выбор закрепляет Steam ID за профилем. Дату игры можно

@@ -237,98 +237,106 @@ def parse(path):
                 other=["total_rounds_played", "is_warmup_period"],
             )
         )
-        available = set(frames)
 
-        # Source 2 schemas differ: new round_end events expose the incremented
-        # counter and T/CT strings. Match events by tick intervals instead.
-        def records(name):
-            return (
-                frames.pop(name).sort_values("tick", kind="stable").to_dict("records")
-                if name in frames
-                else []
+        def snapshots(ticks):
+            return p.parse_ticks(
+                ["team_num", "current_equip_value"], ticks=ticks
+            ).itertuples()
+
+        return summarize(
+            digest.hexdigest(),
+            p.parse_header()["map_name"],
+            {str(r.steamid): r.name for r in players.itertuples()},
+            {k: v.to_dict("records") for k, v in frames.items()},
+            snapshots,
+        )
+
+
+def summarize(digest, map_name, players, frames, snapshots):
+    available = set(frames)
+
+    def records(name):
+        return sorted(frames.pop(name, []), key=lambda r: r["tick"])
+
+    begin = max([r["tick"] for r in records("begin_new_match")] or [0])
+    panel = records("cs_win_panel_match")
+    boundaries = [r["tick"] for r in records("round_start") if r["tick"] >= begin]
+    freezes = [
+        r["tick"]
+        for r in records("round_freeze_end")
+        if r["tick"] >= begin and not r["is_warmup_period"]
+    ]
+    starts = {}
+    windows = []
+    ends = []
+    previous = begin
+    for r in records("round_end"):
+        end = r["tick"]
+        winner = {"T": 2, "CT": 3}.get(r["winner"], r["winner"])
+        if winner not in (2, 3) or end <= previous or r["is_warmup_period"]:
+            continue
+        base = max([t for t in boundaries if previous <= t < end] or [previous])
+        first = max([t for t in freezes if base <= t <= end] or [base])
+        if first in freezes:
+            starts[len(ends)] = first
+        windows.append(
+            (
+                first,
+                min(
+                    [t for t in boundaries if t > end]
+                    or [max(end + 1, panel[-1]["tick"] + 1) if panel else end + 1]
+                ),
             )
-
-        begin = max([r["tick"] for r in records("begin_new_match")] or [0])
-        panel = records("cs_win_panel_match")
-        boundaries = [r["tick"] for r in records("round_start") if r["tick"] >= begin]
-        freezes = [
-            r["tick"]
-            for r in records("round_freeze_end")
-            if r["tick"] >= begin and not r["is_warmup_period"]
-        ]
-        starts = {}
-        windows = []
-        ends = []
-        previous = begin
-        for r in records("round_end"):
-            end = r["tick"]
-            winner = {"T": 2, "CT": 3}.get(r["winner"], r["winner"])
-            if winner not in (2, 3) or end <= previous or r["is_warmup_period"]:
+        )
+        ends.append(dict(r, total_rounds_played=len(ends), winner=winner))
+        previous = end + 1
+    if not ends or len(ends) > 100 or len(players) > 64:
+        raise ValueError()
+    events = []
+    for kind, frame in frames.items():
+        for e in frame:
+            if e["is_warmup_period"]:
                 continue
-            base = max([t for t in boundaries if previous <= t < end] or [previous])
-            first = max([t for t in freezes if base <= t <= end] or [base])
-            if first in freezes:
-                starts[len(ends)] = first
-            windows.append(
-                (
-                    first,
-                    min(
-                        [t for t in boundaries if t > end]
-                        or [max(end + 1, panel[-1]["tick"] + 1) if panel else end + 1]
-                    ),
-                )
+            for index, (lo, hi) in enumerate(windows):
+                if lo <= e["tick"] < hi:
+                    events.append(dict(e, type=kind, total_rounds_played=index))
+                    break
+    events.sort(key=lambda e: e["tick"])
+    hp = {}
+    for e in events:
+        if e["type"] == "player_hurt" and not e["is_warmup_period"]:
+            key = e["total_rounds_played"], e["user_steamid"]
+            e["dmg_health"] = max(
+                0, min(hp.get(key, 100) - e["health"], e["dmg_health"])
             )
-            ends.append(dict(r, total_rounds_played=len(ends), winner=winner))
-            previous = end + 1
-        if not ends or len(ends) > 100 or len(players) > 64:
-            raise ValueError()
-        events = []
-        for kind, frame in frames.items():
-            for e in frame.to_dict("records"):
-                if e["is_warmup_period"]:
-                    continue
-                for index, (lo, hi) in enumerate(windows):
-                    if lo <= e["tick"] < hi:
-                        events.append(dict(e, type=kind, total_rounds_played=index))
-                        break
-        events.sort(key=lambda e: e["tick"])
-        hp = {}
-        for e in events:
-            if e["type"] == "player_hurt" and not e["is_warmup_period"]:
-                key = e["total_rounds_played"], e["user_steamid"]
-                e["dmg_health"] = max(
-                    0, min(hp.get(key, 100) - e["health"], e["dmg_health"])
-                )
-                hp[key] = e["health"]
-        snap = p.parse_ticks(
-            ["team_num", "current_equip_value"],
-            ticks=sorted(set(starts.values()) | {e["tick"] for e in ends}),
-        )
-        teams = {(r.tick, str(r.steamid)): r.team_num for r in snap.itertuples()}
-        equip = {
-            (r.tick, str(r.steamid)): r.current_equip_value
-            for r in snap.dropna().itertuples()
-        }
-        result = {}
-        for r in players.itertuples():
-            uid = str(r.steamid)
-            if uid.isdecimal() and (
-                data := analyze(events, ends, uid, teams, starts, equip, available)
-            ):
-                result[uid] = dict(
-                    name=r.name,
-                    **data,
-                    minutes=round((ends[-1]["tick"] - windows[0][0]) / 3840, 1),
-                    complete=bool(panel) if panel else None,
-                )
-        if not result:
-            raise ValueError()
-        return dict(
-            version=1,
-            id=digest.hexdigest(),
-            map=p.parse_header()["map_name"],
-            players=result,
-        )
+            hp[key] = e["health"]
+    snap = list(snapshots(sorted(set(starts.values()) | {e["tick"] for e in ends})))
+    teams = {(r.tick, str(r.steamid)): r.team_num for r in snap}
+    equip = {
+        (r.tick, str(r.steamid)): r.current_equip_value
+        for r in snap
+        if r.current_equip_value is not None
+        and r.current_equip_value == r.current_equip_value
+    }
+    result = {}
+    for uid, name in players.items():
+        if uid.isdecimal() and (
+            data := analyze(events, ends, uid, teams, starts, equip, available)
+        ):
+            result[uid] = dict(
+                name=name,
+                **data,
+                minutes=round((ends[-1]["tick"] - windows[0][0]) / 3840, 1),
+                complete=bool(panel) if panel else None,
+            )
+    if not result:
+        raise ValueError()
+    return dict(
+        version=1,
+        id=digest,
+        map=map_name,
+        players=result,
+    )
 
 
 if __name__ == "__main__":

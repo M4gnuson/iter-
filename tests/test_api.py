@@ -334,8 +334,66 @@ class Tests(unittest.TestCase):
             res = response.json()
             if res["status"] != "processing":
                 return url, res
-            time.sleep(2 if ext != "json" else 0.1)
+            time.sleep(2 if ext.startswith("dem") else 0.1)
         self.fail("worker timeout")
+
+    @patch.dict(os.environ, {"CLI_ONLY": "1"})
+    def test_browser_events(self):
+        # The free profile accepts projections but never invokes a native parser.
+        self.assertEqual(
+            self.c.post("/api/upload?ext=dem", content=b"x").status_code, 413
+        )
+        uid = "76561197964020430"
+        data = dict(
+            id="d" * 64,
+            map="de_mirage",
+            snapshots=[[10, uid, "Player", 2, 1234]],
+            events=[
+                dict(tick=t, event_name=k, is_warmup_period=False, **values)
+                for t, k, values in [
+                    (10, "round_freeze_end", {}),
+                    (
+                        11,
+                        "player_hurt",
+                        dict(
+                            attacker_steamid=uid,
+                            user_steamid="123",
+                            user_team_num=3,
+                            weapon="p250",
+                            dmg_health=120,
+                            health=0,
+                        ),
+                    ),
+                    (13, "round_end", dict(winner="T")),
+                ]
+            ],
+        )
+        with patch("backend.jobs.subprocess.run") as native:
+            url, j = self.upload("events", json.dumps(data).encode())
+            self.assertEqual(j["players"], {uid: "Player"})
+            self.assertEqual(self.c.post(url + "?uid=" + uid).status_code, 200)
+            row = self.c.get("/api/cs2/state").json()["rows"][0]
+            self.assertEqual(row["source"], "browser")
+            self.assertEqual(row["metrics"]["ADR"], 100)
+            data["events"][1]["dmg_health"] = -1
+            self.assertEqual(
+                self.upload("events", json.dumps(data).encode())[1]["status"], "failed"
+            )
+            native.assert_not_called()
+
+    def test_worker_wakes_after_commit(self):
+        from backend import tasks
+        from backend.db import Session, Task, User
+
+        with Session.begin() as s:
+            uid = s.query(User).filter_by(name=self.credentials["name"]).one().id
+            tasks.enqueue(s, uid, "cs2", "sync", "latest", {})
+            s.flush()
+            tasks.wake.clear()
+        self.assertTrue(tasks.wake.is_set())
+        self.assertEqual(tasks.idle_timeout(), 1)
+        with Session.begin() as s:
+            s.query(Task).filter_by(user=uid).delete()
 
     def test_bad(self):
         self.assertEqual(self.upload("dem.gz", b"invalid")[1]["status"], "failed")

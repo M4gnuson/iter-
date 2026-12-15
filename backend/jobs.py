@@ -44,6 +44,10 @@ class Replay(BaseModel):
 
 def parse_file(path):
     root = path.parent
+    if path.suffix == ".events":
+        from .browser import Projection
+        result = Projection.model_validate_json(path.read_bytes()).report()
+        return dict(Replay.model_validate(result).model_dump(), source="browser")
     binary = path.suffix != ".json"
     if binary:
         dest = root / "result.json"

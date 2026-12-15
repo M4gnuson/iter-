@@ -49,6 +49,8 @@ async def guard(req: Request, call):
         res.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' https://avatars.steamstatic.com https://avatars.akamai.steamstatic.com; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
             if path in ("/", "/index.html")
+            else "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'"
+            if path == "/parser/worker.js"
             else "default-src 'self'"
         )
         return res
@@ -182,7 +184,25 @@ class Credentials(BaseModel):
     password: str = Field(min_length=10, max_length=128)
 
 
-passwords = PasswordHasher()
+class SerialPasswords:
+    """One Argon2 allocation at a time, keeping the original hash strength."""
+
+    def __init__(self):
+        from threading import Lock
+
+        self.lock = Lock()
+        self.hasher = PasswordHasher()
+
+    def hash(self, password):
+        with self.lock:
+            return self.hasher.hash(password)
+
+    def verify(self, encoded, password):
+        with self.lock:
+            return self.hasher.verify(encoded, password)
+
+
+passwords = SerialPasswords()
 
 
 def issue(u, s, res):
@@ -326,7 +346,7 @@ def bind(s, u, g, uid, name):
     )
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=8)
 def cached_report(owner, game, snapshot):
     return games[game].report(json.loads(snapshot))
 
@@ -456,13 +476,13 @@ def details(mid: str, u=Depends(user), s=Depends(session)):
 @app.post("/api/upload")
 async def upload(
     req: Request,
-    ext: Literal["dem", "dem.gz", "dem.bz2", "json"],
+    ext: Literal["dem", "dem.gz", "dem.bz2", "json", "events"],
     u=Depends(user),
     s=Depends(session),
 ):
     if u.demo:
         raise HTTPException(403)
-    if ext != "json" and os.getenv("CLI_ONLY") == "1":
+    if ext not in ("json", "events") and os.getenv("CLI_ONLY") == "1":
         raise HTTPException(413, "На сервере выключен разбор записей")
     if s.query(Job).filter_by(user=u.id).count() >= 1000:
         raise HTTPException(429, "Лимит загрузок профиля")
@@ -475,7 +495,10 @@ async def upload(
         h = hashlib.sha256()
         with path.open("wb") as f:
             async for chunk in req.stream():
-                if f.tell() + len(chunk) > (4 if ext == "json" else 512) * 1024**2:
+                if (
+                    f.tell() + len(chunk)
+                    > (4 if ext in ("json", "events") else 512) * 1024**2
+                ):
                     raise HTTPException(413, "Файл слишком большой")
                 h.update(chunk)
                 f.write(chunk)
