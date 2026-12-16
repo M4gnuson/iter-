@@ -93,6 +93,8 @@ def mark(job, status, **data):
         t.data = {**t.data, **data}
         if status in FINAL or status in ("retry", "queued"):
             t.lease = None
+            if status == "unavailable" and not data.get("waiting_for_gc"):
+                t.data = {k: v for k, v in t.data.items() if k != "waiting_for_gc"}
             t.due = now() + (
                 30 * 2 ** min(3, t.attempts - 1) if status == "retry" else 0
             )
@@ -263,6 +265,8 @@ def tick():
                 "retry" if attempt < 4 else "unavailable",
                 error="Steam пока не выдал запись. Повтори проверку позже.",
             )
+        except coordinator.NotProvisioned as exc:
+            mark(job, "unavailable", error=str(exc), waiting_for_gc=True)
         except coordinator.Unavailable as exc:
             mark(job, "unavailable", error=str(exc))
         except Revoked:
@@ -349,6 +353,22 @@ def recover_leases():
         s.query(Task).filter(Task.lease.is_not(None), Task.status.in_(ACTIVE)).update(
             dict(lease=None, status="queued", due=now()), synchronize_session=False
         )
+
+        if coordinator.configured():
+            # Stagger only recent discoveries that never reached Steam.
+            skipped = (
+                s.query(Task)
+                .filter_by(kind="replay", game="cs2", status="unavailable")
+                .filter(Task.due >= now() - 86400)
+                .order_by(Task.due.desc())
+            )
+            delay = 0
+            for row in skipped:
+                if not row.data.get("waiting_for_gc"):
+                    continue
+                row.status, row.attempts, row.due = "queued", 0, now() + delay
+                row.data = {"code": row.data["code"]}
+                delay += 30
 
 
 @asynccontextmanager

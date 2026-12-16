@@ -6,6 +6,7 @@ import secrets
 import time
 from pathlib import Path
 from urllib.request import build_opener, HTTPCookieProcessor, Request
+from urllib.error import HTTPError
 
 opener = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
 origin = "http://localhost:8100"
@@ -25,6 +26,13 @@ def api(path, body=None):
         return json.load(response)
 
 
+try:
+    opener.open(
+        Request(origin + "/ready", headers={"Host": "invalid.example"}), timeout=5
+    )
+    raise AssertionError("Unexpected Host accepted")
+except HTTPError as e:
+    assert e.code == 400
 api("signup", dict(name=secrets.token_hex(7), password=secrets.token_hex(14)))
 job = api("upload?ext=dem", Path("/tmp/test.dem").read_bytes())
 for attempt in range(110):

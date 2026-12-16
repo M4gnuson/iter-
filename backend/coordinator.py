@@ -21,6 +21,10 @@ class Unavailable(Exception):
     pass
 
 
+class NotProvisioned(Unavailable):
+    """Retry recent discoveries once the owner configures the service."""
+
+
 def configured():
     return bool(
         os.getenv("GC_REFRESH_TOKEN")
@@ -31,7 +35,9 @@ def configured():
 
 
 def lookup(code, player):
-    if not configured() or player == os.environ["GC_STEAM_ID"]:
+    if not configured():
+        raise NotProvisioned("Сервис Steam не подключён. Загрузи запись вручную.")
+    if player == os.environ["GC_STEAM_ID"]:
         raise Unavailable("Для этой записи нужен резервный импорт")
     request = dict(
         code=code,

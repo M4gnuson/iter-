@@ -1,5 +1,5 @@
 from functools import lru_cache
-import json, re
+import asyncio, json, re
 import os, time, secrets, hashlib, shutil
 from typing import Literal
 from fastapi import FastAPI, Request, Depends, Response, HTTPException
@@ -171,6 +171,17 @@ async def guard(req: Request, call):
         }
     )
     return res
+
+
+if os.getenv("ITER_HOME") == "1":
+    from starlette.middleware.trustedhost import TrustedHostMiddleware
+    from urllib.parse import urlsplit
+
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=["localhost", "127.0.0.1", urlsplit(steam.origin()).hostname],
+        www_redirect=False,
+    )
 
 
 @app.exception_handler(IntegrityError)
@@ -515,15 +526,21 @@ async def upload(
         folder = jobs.upload_dir()
         path = folder / ("upload." + ext)
         h = hashlib.sha256()
-        with path.open("wb") as f:
-            async for chunk in req.stream():
-                if (
-                    f.tell() + len(chunk)
-                    > (4 if ext in ("json", "events") else 512) * 1024**2
-                ):
-                    raise HTTPException(413, "Файл слишком большой")
-                h.update(chunk)
-                f.write(chunk)
+        try:
+            async with asyncio.timeout(900):
+                with path.open("wb") as f:
+                    async for chunk in req.stream():
+                        if (
+                            f.tell() + len(chunk)
+                            > (4 if ext in ("json", "events") else 512) * 1024**2
+                        ):
+                            raise HTTPException(413, "Файл слишком большой")
+                        h.update(chunk)
+                        f.write(chunk)
+        except TimeoutError:
+            raise HTTPException(
+                408, "Загрузка заняла больше 15 минут. Повтори попытку."
+            )
         old = (
             query(s, Job, u, "cs2")
             .filter_by(digest=h.hexdigest(), status="ready")

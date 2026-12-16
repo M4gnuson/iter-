@@ -761,7 +761,23 @@ class Tests(unittest.TestCase):
             t.status, t.lease, t.due = "sync", "expired", tasks.now() + 400
             j = Job(user=uid, game="cs2", digest="digest", status="processing", data={})
             s.add(j)
-        tasks.recover_leases()
+            blocked = Task(
+                user=uid,
+                game="cs2",
+                kind="replay",
+                ref="pending-gc",
+                status="unavailable",
+                data={"code": "encrypted", "waiting_for_gc": True},
+            )
+            s.add(blocked)
+        with patch("backend.coordinator.configured", return_value=True):
+            tasks.recover_leases()
+        with Session.begin() as s:
+            resumed = s.get(Task, blocked.id)
+            self.assertEqual(
+                (resumed.status, resumed.data), ("queued", {"code": "encrypted"})
+            )
+            s.delete(resumed)
         with Session() as s:
             row = s.get(Task, t.id)
             self.assertEqual((row.status, row.lease), ("queued", None))
