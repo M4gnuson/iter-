@@ -21,8 +21,6 @@ jobs:
           cache: pip
       - run: npm ci --prefix gc --ignore-scripts && npm --prefix gc test
       - run: npm ci && npm run build
-        env:
-          VITE_API_URL: ${{ vars.VITE_API_URL }}
       - run: python -m pip install -r requirements.txt playwright
       - run: python -m playwright install --with-deps chromium
       - run: python -m unittest discover -s tests -v
@@ -33,12 +31,19 @@ jobs:
           npm run dev -- --port 3000 &
           for i in {1..30}; do curl -fsS http://localhost:3000/ && curl -fsS http://127.0.0.1:8100/openapi.json && break; sleep 1; done > /dev/null
           python tests/browser.py
+      - name: Build standalone Pages landing
+        run: |
+          npm run build
+          python tests/pages.py
+        env:
+          VITE_LANDING_ONLY: "1"
+          VITE_APP_URL: ${{ vars.VITE_APP_URL || 'https://iter.invalid' }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
   pages:
     needs: verify
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.VITE_API_URL != ''
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.VITE_APP_URL != ''
     runs-on: ubuntu-latest
     permissions:
       pages: write

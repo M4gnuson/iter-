@@ -1,3 +1,4 @@
+import { Pages } from "./Pages";
 import { SteamButton } from "./Connections";
 import "@fontsource-variable/manrope";
 import "@fontsource-variable/golos-text";
@@ -116,6 +117,7 @@ function App() {
       if (r.startsWith("/")) window.scrollTo({ top: 0, behavior: "instant" });
     };
   }, []);
+  if (import.meta.env.VITE_LANDING_ONLY === "1") return <Pages route={route} />;
   const [, mode, game, page, id] = route.split("/");
   if (["login", "signup", "demo"].includes(mode))
     return <Auth key={mode} mode={mode} />;

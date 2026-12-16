@@ -74,18 +74,19 @@ def parse_file(path):
 def process(jid, path):
     root = path.parent
     try:
-        data = parse_file(path)
-    except Exception:
-        data = {}
-    finally:
+        try:
+            data = parse_file(path)
+        except Exception:
+            data = {}
+        with Session.begin() as s:
+            j = s.get(Job, jid)
+            if j is not None:
+                j.status = "ready" if data else "failed"
+                j.data = data
+        # Keep the original in the spool until PostgreSQL confirms the commit.
         shutil.rmtree(root, ignore_errors=True)
+    finally:
         slots.release()
-    with Session.begin() as s:
-        j = s.get(Job, jid)
-        if j is None:
-            return
-        j.status = "ready" if data else "failed"
-        j.data = data
 
 
 def upload_dir():

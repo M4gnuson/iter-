@@ -32,7 +32,7 @@ services:
       PARSER_SOCKET: /ipc/replay.sock
       PARSER_MB: ${PARSER_MB:-6144}
     mem_limit: 4g
-    cpus: 4
+    cpus: ${PARSER_CPUS:-4}
     tmpfs: ["/tmp:size=2400m,mode=1777,noexec,nosuid"]
     volumes: [ipc:/ipc]
     healthcheck:

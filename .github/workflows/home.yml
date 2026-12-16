@@ -26,6 +26,8 @@ jobs:
   stack:
     runs-on: ubuntu-latest
     timeout-minutes: 16
+    env:
+      PARSER_CPUS: "2"
     steps:
       - uses: actions/checkout@v4
       - name: Configure isolated test server

@@ -13,6 +13,7 @@ function New-IterSecret([string]$Name) {
         if ((Get-Item $file).Length -eq 0) { throw "Empty secret $Name. Restore it from backup." }
         return
     }
+    if (!$first) { throw "Missing $Name. Restore .iter-private from backup before continuing." }
     $bytes = New-Object byte[] 32
     $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
     try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
@@ -34,8 +35,8 @@ if ($env:OS -eq 'Windows_NT') {
     if ($LASTEXITCODE -ne 0) { throw 'Could not protect the secrets directory. Use a local NTFS disk.' }
 }
 New-Item -ItemType Directory -Force -Path "$privateDir/backups" | Out-Null
-if ($first) { Copy-Item .env.example $settingsFile }
 foreach ($name in 'db_admin','db_password','steam_encryption_key') { New-IterSecret $name }
+if ($first) { Copy-Item .env.example $settingsFile }
 foreach ($name in 'groq_api_key','steam_api_key','gc_refresh_token') {
     $file = Join-Path $privateDir $name
     if (!(Test-Path $file)) { [IO.File]::WriteAllText($file,'') }
