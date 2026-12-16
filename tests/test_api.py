@@ -747,3 +747,114 @@ class Tests(unittest.TestCase):
         self.assertEqual(
             r.text, self.c.get("/api/cs2/state").json()["chat"][-1]["answer"]
         )
+
+    def test_home_recovery(self):
+        from backend import tasks, jobs
+        from backend.db import Session, Task, Job, Steam
+
+        steamid = "76561197960265799"
+        self.callback(self.assertion(steamid))
+        tasks.schedule()
+        with Session.begin() as s:
+            uid = s.get(Steam, steamid).user
+            t = s.query(Task).filter_by(user=uid, kind="sync", game="dota").one()
+            t.status, t.lease, t.due = "sync", "expired", tasks.now() + 400
+            j = Job(user=uid, game="cs2", digest="digest", status="processing", data={})
+            s.add(j)
+        tasks.recover_leases()
+        with Session() as s:
+            row = s.get(Task, t.id)
+            self.assertEqual((row.status, row.lease), ("queued", None))
+            self.assertLessEqual(row.due, tasks.now())
+            with self.assertRaises(tasks.Revoked):
+                tasks.owned(s, (t.id, "expired"))
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, UPLOAD_SPOOL=tmp),
+        ):
+            folder = Path(tmp) / j.id
+            folder.mkdir()
+            (folder / "upload.json").write_text(
+                json.dumps(
+                    dict(
+                        version=1,
+                        id="f" * 64,
+                        map="de_mirage",
+                        players={
+                            "123": dict(
+                                name="test",
+                                metrics={"ADR": 90},
+                                rounds=[],
+                                weapons={},
+                                win=None,
+                            )
+                        },
+                    )
+                )
+            )
+            jobs.recover()
+            jobs.pool.submit(lambda: None).result(timeout=10)
+            self.assertFalse(folder.exists())
+            with Session() as s:
+                self.assertEqual(s.get(Job, j.id).status, "ready")
+
+    def test_home_tunnel(self):
+        from backend import steam, main
+        from urllib.parse import parse_qs, urlsplit
+
+        site = "https://iter.example.ts.net"
+        with (
+            patch.dict(os.environ, PUBLIC_URL=site),
+            patch.object(steam, "PROD", True),
+            patch.object(main, "origin", site),
+        ):
+            target = "/api/steam/start?purpose=login"
+            for headers in ({}, {"Origin": "https://example.invalid"}):
+                self.assertEqual(
+                    self.c.post(target, json={}, headers=headers).status_code, 403
+                )
+            r = self.c.post(target, json={}, headers={"Origin": site})
+            fields = parse_qs(urlsplit(r.json()["url"]).query)
+            self.assertEqual(fields["openid.realm"], [site + "/"])
+            self.assertTrue(
+                fields["openid.return_to"][0].startswith(
+                    site + "/api/steam/callback?state="
+                )
+            )
+            self.assertIn("Secure", r.headers["set-cookie"])
+            r = self.c.get("/ready", headers={"Origin": "https://example.invalid"})
+            self.assertEqual(r.headers["access-control-allow-origin"], "*")
+            self.assertNotIn("access-control-allow-credentials", r.headers)
+            self.assertNotIn(
+                "access-control-allow-origin",
+                self.c.get(
+                    "/api/cs2/state", headers={"Origin": "https://example.invalid"}
+                ).headers,
+            )
+
+    def test_home_local_model(self):
+        from backend import remote
+        import httpx
+
+        url = "http://ollama:11434/v1"
+        with (
+            patch.dict(
+                os.environ,
+                LLM_PROVIDER="ollama",
+                OLLAMA_BASE_URL=url,
+                OLLAMA_MODEL="local",
+                GROQ_API_KEY="cloud",
+            ),
+            patch.object(
+                remote.httpx,
+                "get",
+                return_value=httpx.Response(200, json={"data": [{"id": "local"}]}),
+            ) as get,
+        ):
+            result = remote.diagnostics()
+            self.assertEqual(result["provider"], "Ollama")
+            self.assertEqual(result["status"], "Модель есть в каталоге")
+            get.assert_called_once_with(
+                url + "/models", headers={"Authorization": "Bearer ollama"}, timeout=6
+            )
+            self.assertIn("max_tokens", remote.token_limit())

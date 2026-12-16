@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from fastapi import HTTPException
 from .engine import games, comparable, VERSION, SUPPORT
 from .timeline import dated
-from .remote import model_settings
+from .remote import model_settings, token_limit
 
 # topic, observable signals, required context, confounder, drill, control
 LIBRARY = {
@@ -373,7 +373,7 @@ async def generate(report, g):
     payload = dict(
         model=model,
         messages=messages,
-        max_completion_tokens=1200,
+        **token_limit(),
         response_format={
             "type": "json_schema",
             "json_schema": {

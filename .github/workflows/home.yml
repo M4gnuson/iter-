@@ -47,12 +47,12 @@ jobs:
           ./backup.ps1
           ./stop.ps1
           ./start.ps1
+          $file = Get-ChildItem .iter-private/backups/manual-*.dump | Select-Object -First 1
+          ./restore.ps1 -FileName $file.Name
       - run: |
           set -eu
           compose() { docker compose --env-file .env.home -f compose.home.yaml "$@"; }
-          compose exec -T db createdb -U postgres restorecheck
-          compose exec -T db pg_restore -U postgres --no-owner --exit-on-error -d restorecheck < "$(ls -t .iter-private/backups/manual-*.dump | head -1)"
-          for db in iter restorecheck; do
+          for db in iter iter_restore; do
             test "$(compose exec -T db psql -U postgres -d "$db" -Atc 'select count(*) from matches')" = 1
           done
           test "$(docker inspect iter-home-parser-1 --format '{{.HostConfig.NetworkMode}}')" = none

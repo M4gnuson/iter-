@@ -64,6 +64,14 @@ def model_settings():
     )
 
 
+def token_limit():
+    return {
+        "max_tokens"
+        if os.getenv("LLM_PROVIDER") == "ollama"
+        else "max_completion_tokens": 1200
+    }
+
+
 def enabled():
     return bool(
         os.getenv("GROQ_API_KEY")
@@ -98,7 +106,7 @@ async def provider(context, q):
                 model=model,
                 messages=messages,
                 stream=True,
-                max_completion_tokens=1200,
+                **token_limit(),
                 **({"reasoning_effort": "low"} if "gpt-oss" in model else {}),
             ),
         ) as r:

@@ -300,7 +300,7 @@ def notify_worker(session):
 
 
 def idle_timeout():
-    # One Render instance. Wake on commit or when a retry/lease becomes due.
+    # Single dispatcher. Wake on commit or when a retry/lease becomes due.
     with Session() as s:
         due = s.query(func.min(Task.due)).filter(Task.status.in_(ACTIVE)).scalar()
     return max(1, min(1800, due - now())) if due is not None else 1800
@@ -343,17 +343,19 @@ def run():
             stop.wait(15)
 
 
+def recover_leases():
+    # Single instance, one worker. Retire claims belonging to the old process.
+    with Session.begin() as s:
+        s.query(Task).filter(Task.lease.is_not(None), Task.status.in_(ACTIVE)).update(
+            dict(lease=None, status="queued", due=now()), synchronize_session=False
+        )
+
+
 @asynccontextmanager
 async def lifespan(app):
     stop.clear()
     if os.getenv("ITER_HOME") == "1":
-        # Single instance, one worker. Retire claims belonging to the old process.
-        with Session.begin() as s:
-            s.query(Task).filter(
-                Task.lease.is_not(None), Task.status.in_(ACTIVE)
-            ).update(
-                dict(lease=None, status="queued", due=now()), synchronize_session=False
-            )
+        recover_leases()
         jobs.recover()
     worker = threading.Thread(target=run, daemon=True)
     worker.start()

@@ -13,10 +13,18 @@ function extract(matches, id) {
     url: last?.map || null,
   };
 }
-module.exports = { extract };
+function details(shareCode) {
+  const code = decodeMatchShareCode(shareCode);
+  return {
+    matchId: code.matchId.toString(),
+    outcomeId: code.reservationId.toString(),
+    token: code.tvPort,
+  };
+}
+module.exports = { extract, details };
 if (require.main === module) {
   const input = JSON.parse(require("fs").readFileSync(0, "utf8"));
-  const code = decodeMatchShareCode(input.code);
+  const code = details(input.code);
   const user = new SteamUser({
     autoRelogin: false,
     dataDirectory: null,
@@ -35,13 +43,7 @@ if (require.main === module) {
       process.exit(3);
     user.gamesPlayed([730]);
   });
-  gc.once("connectedToGC", () =>
-    gc.requestGame({
-      matchId: code.matchId.toString(),
-      outcomeId: code.reservationId.toString(),
-      token: code.tvPort,
-    }),
-  );
+  gc.once("connectedToGC", () => gc.requestGame(code));
   gc.on("matchList", (matches) => {
     const data = extract(matches, code.matchId);
     if (!data) return;

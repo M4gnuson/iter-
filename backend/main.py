@@ -38,6 +38,15 @@ async def invalid(req, exc):
     return JSONResponse({"detail": "Проверь формат полей"}, 422)
 
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin],
+    allow_credentials=True,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "Authorization"],
+)
+
+
 limits = {}
 
 
@@ -47,6 +56,8 @@ async def guard(req: Request, call):
     if not path.startswith("/api/"):
         res = await call(req)
         if path == "/ready":
+            if "access-control-allow-credentials" in res.headers:
+                del res.headers["access-control-allow-credentials"]
             res.headers["Access-Control-Allow-Origin"] = "*"
             res.headers["Cache-Control"] = "no-store"
         res.headers["X-Content-Type-Options"] = "nosniff"
@@ -79,7 +90,7 @@ async def guard(req: Request, call):
     ):
         return JSONResponse({}, 411)
     size = req.headers.get("content-length", "0")
-    if not size.isdecimal() or int(size) > cap:
+    if len(size) > 12 or not size.isdecimal() or int(size) > cap:
         return JSONResponse({"detail": "Превышен размер файла"}, 413)
     if (
         req.method == "POST"
@@ -104,31 +115,40 @@ async def guard(req: Request, call):
     ):
         return JSONResponse({}, 403)
     minute = int(time.time() / 60)
-    key = (
-        req.client.host if req.client else "",
-        path
-        if path in ["/api/login", "/api/signup", "/api/demo", "/api/upload"]
-        or path.endswith("/coach")
-        or (
-            not path.endswith("/state")
-            and path.startswith(
-                (
-                    "/api/connections/",
-                    "/api/steam/",
-                    "/api/connect/",
-                    "/api/account/",
-                    "/api/dota/",
-                    "/api/model",
-                )
-            )
-        )
-        else "*",
-    )
-    if "/review/" in path:
-        key = (key[0], "reviews")
-    if len(limits) > 4096:
+    # Do not let arbitrary path segments create counters or bypass a bucket.
+    bucket = "*"
+    if path in {
+        "/api/login",
+        "/api/signup",
+        "/api/steam/start",
+        "/api/steam/callback",
+        "/api/demo",
+        "/api/upload",
+        "/api/connections/dota",
+    }:
+        bucket = path
+    elif "/review/" in path:
+        bucket = "reviews"
+    elif path.endswith("/coach"):
+        bucket = "coach"
+    elif not path.endswith("/state"):
+        for prefix in (
+            "/api/connections/",
+            "/api/steam/",
+            "/api/connect/",
+            "/api/account/",
+            "/api/dota/",
+            "/api/model",
+        ):
+            if path.startswith(prefix):
+                bucket = prefix
+                break
+    key = (req.client.host if req.client else "", bucket)
+    if len(limits) >= 4096 and key not in limits:
         for old in [k for k, v in limits.items() if v[0] != minute]:
             limits.pop(old, None)
+        if len(limits) >= 4096:
+            return JSONResponse({"detail": "Слишком много запросов"}, 429)
     if limits.get(key, [0])[0] != minute:
         limits[key] = [minute, 0]
     limits[key][1] += 1
@@ -151,15 +171,6 @@ async def guard(req: Request, call):
         }
     )
     return res
-
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[origin],
-    allow_credentials=True,
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "Authorization"],
-)
 
 
 @app.exception_handler(IntegrityError)
@@ -498,9 +509,10 @@ async def upload(
         raise HTTPException(429, "Лимит загрузок профиля")
     if not jobs.slots.acquire(False):
         raise HTTPException(429, "Очередь занята")
-    folder = jobs.upload_dir()
+    folder = None
     submitted = False
     try:
+        folder = jobs.upload_dir()
         path = folder / ("upload." + ext)
         h = hashlib.sha256()
         with path.open("wb") as f:
@@ -533,7 +545,8 @@ async def upload(
         return j.id
     finally:
         if not submitted:
-            shutil.rmtree(folder, ignore_errors=True)
+            if folder:
+                shutil.rmtree(folder, ignore_errors=True)
             jobs.slots.release()
 
 
@@ -549,7 +562,7 @@ def status(jid: str, u=Depends(user), s=Depends(session)):
     j = owned(s, u, jid)
     return dict(
         status="failed"
-        if j.status == "processing" and time.time() - j.created > 480
+        if j.status == "processing" and time.time() - j.created > 900
         else j.status,
         players={key: p["name"] for key, p in j.data.get("players", {}).items()},
     )
