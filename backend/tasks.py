@@ -1,10 +1,11 @@
 """One bounded worker per deployment. Durable jobs with expiring claims."""
 
 from contextlib import asynccontextmanager
-import secrets, time, tempfile, threading
+import os, secrets, time, tempfile, threading
 from pathlib import Path
 from fastapi import HTTPException
 from sqlalchemy import event, func
+from sqlalchemy.exc import IntegrityError
 from .db import Session, Task, Steam, User, Match, Account
 from . import coordinator, steam, remote, jobs
 from .timeline import clock_fields
@@ -103,7 +104,7 @@ def replay(job, uid, secret):
     with tempfile.TemporaryDirectory(prefix="iter-") as root:
         path = coordinator.download(meta["url"], Path(root))
         mark(job, "parse")
-        data = jobs.pool.submit(jobs.parse_file, path).result(timeout=185)
+        data = jobs.pool.submit(jobs.parse_file, path).result()
     if uid not in data["players"]:
         raise coordinator.Unavailable("Игрок не найден в записи")
     from .main import bind, query, save, update
@@ -155,7 +156,19 @@ def work(job):
         s.commit()
         if kind == "sync" and game == "cs2":
             result = steam.scan(s, link, None)
-            mark(job, "ready", **result)
+            if result["added"] == 5:
+                # The API scan has a bounded page size. Resume from its persisted cursor.
+                with Session.begin() as db:
+                    task = owned(db, job)
+                    task.status, task.lease, task.due, task.attempts = (
+                        "queued",
+                        None,
+                        now() + 30,
+                        0,
+                    )
+                    task.data = result
+            else:
+                mark(job, "ready", **result)
             return
     if kind == "replay":
         replay(job, uid, data["code"])
@@ -242,6 +255,14 @@ def tick():
     try:
         try:
             work(job)
+        except coordinator.Pending:
+            with Session() as s:
+                attempt = owned(s, job).attempts
+            mark(
+                job,
+                "retry" if attempt < 4 else "unavailable",
+                error="Steam пока не выдал запись. Повтори проверку позже.",
+            )
         except coordinator.Unavailable as exc:
             mark(job, "unavailable", error=str(exc))
         except Revoked:
@@ -285,14 +306,38 @@ def idle_timeout():
     return max(1, min(1800, due - now())) if due is not None else 1800
 
 
+def schedule():
+    # Bound transactions and tolerate a simultaneous sync from an open dashboard.
+    with Session() as s:
+        users = [uid for (uid,) in s.query(Steam.user)]
+    for uid in users:
+        if stop.is_set():
+            break
+        with Session() as s:
+            user = s.get(User, uid)
+            if user:
+                try:
+                    refresh(s, user)
+                except IntegrityError:
+                    s.rollback()
+
+
 def run():
+    period = int(os.getenv("SYNC_INTERVAL_SECONDS", "0"))
+    deadline = 0
     while not stop.is_set():
         wake.clear()
         try:
+            if period and time.monotonic() >= deadline:
+                deadline = time.monotonic() + max(120, period)
+                schedule()
             if tick():
                 stop.wait(1)
                 continue
-            wake.wait(idle_timeout())
+            timeout = idle_timeout()
+            if period:
+                timeout = min(timeout, max(1, deadline - time.monotonic()))
+            wake.wait(timeout)
         except Exception:
             # Retry a lost connection without a tight loop.
             stop.wait(15)
@@ -301,6 +346,15 @@ def run():
 @asynccontextmanager
 async def lifespan(app):
     stop.clear()
+    if os.getenv("ITER_HOME") == "1":
+        # Single instance, one worker. Retire claims belonging to the old process.
+        with Session.begin() as s:
+            s.query(Task).filter(
+                Task.lease.is_not(None), Task.status.in_(ACTIVE)
+            ).update(
+                dict(lease=None, status="queued", due=now()), synchronize_session=False
+            )
+        jobs.recover()
     worker = threading.Thread(target=run, daemon=True)
     worker.start()
     try:
@@ -308,6 +362,7 @@ async def lifespan(app):
     finally:
         stop.set()
         wake.set()
+        worker.join(timeout=3)
 
 
 def review_task(s, user, g, report, retry=False):

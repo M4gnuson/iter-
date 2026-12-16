@@ -1,7 +1,6 @@
 from functools import lru_cache
 import json, re
-import os, time, secrets, hashlib, shutil, tempfile
-from pathlib import Path
+import os, time, secrets, hashlib, shutil
 from typing import Literal
 from fastapi import FastAPI, Request, Depends, Response, HTTPException
 from fastapi.responses import StreamingResponse, JSONResponse
@@ -24,7 +23,9 @@ for logger in ("httpx", "httpcore"):
     logging.getLogger(logger).setLevel(logging.WARNING)
 from . import tasks as queue, coach as mentor
 
-app = FastAPI(lifespan=queue.lifespan)
+app = FastAPI(
+    lifespan=queue.lifespan, openapi_url=None if steam.PROD else "/openapi.json"
+)
 origin = (
     os.getenv("PUBLIC_URL")
     or os.getenv("RENDER_EXTERNAL_URL")
@@ -45,6 +46,9 @@ async def guard(req: Request, call):
     path = req.url.path
     if not path.startswith("/api/"):
         res = await call(req)
+        if path == "/ready":
+            res.headers["Access-Control-Allow-Origin"] = "*"
+            res.headers["Cache-Control"] = "no-store"
         res.headers["X-Content-Type-Options"] = "nosniff"
         res.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' https://avatars.steamstatic.com https://avatars.akamai.steamstatic.com; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
@@ -68,6 +72,12 @@ async def guard(req: Request, call):
         if path == "/api/connect/import"
         else 16384
     )
+    if (
+        req.method == "POST"
+        and "transfer-encoding" in req.headers
+        and path != "/api/upload"
+    ):
+        return JSONResponse({}, 411)
     size = req.headers.get("content-length", "0")
     if not size.isdecimal() or int(size) > cap:
         return JSONResponse({"detail": "Превышен размер файла"}, 413)
@@ -488,7 +498,7 @@ async def upload(
         raise HTTPException(429, "Лимит загрузок профиля")
     if not jobs.slots.acquire(False):
         raise HTTPException(429, "Очередь занята")
-    folder = Path(tempfile.mkdtemp())
+    folder = jobs.upload_dir()
     submitted = False
     try:
         path = folder / ("upload." + ext)
@@ -513,6 +523,10 @@ async def upload(
             user=u.id, game="cs2", digest=h.hexdigest(), status="processing", data={}
         )
         s.add(j)
+        s.flush()
+        if os.getenv("UPLOAD_SPOOL"):
+            folder = folder.rename(folder.parent / j.id)
+            path = folder / path.name
         s.commit()
         jobs.pool.submit(jobs.process, j.id, path)
         submitted = True

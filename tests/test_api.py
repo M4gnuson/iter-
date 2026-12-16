@@ -368,7 +368,7 @@ class Tests(unittest.TestCase):
                 ]
             ],
         )
-        with patch("backend.jobs.subprocess.run") as native:
+        with patch("backend.parser_service.subprocess.run") as native:
             url, j = self.upload("events", json.dumps(data).encode())
             self.assertEqual(j["players"], {uid: "Player"})
             self.assertEqual(self.c.post(url + "?uid=" + uid).status_code, 200)
