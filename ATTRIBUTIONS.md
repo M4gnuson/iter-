@@ -21,3 +21,7 @@
 - Изучены [cs2-demo-fetcher](https://github.com/aznan-triks/cs2-demo-fetcher) (Unlicense), [cs2-gc](https://github.com/yugosativa/cs2-gc) (MIT/Apache-2.0) и [CS-Demo-Manager](https://github.com/akiver/CS-Demo-Manager) (MIT). Исходники этих проектов в приложение не включены.
 - [awpy-fixtures](https://github.com/pnxenopoulos/awpy-fixtures) — тестовые DEM и открытый манифест контрольных результатов, без перераспространения записей. Имена участников не публикуются. Скриншоты сделаны локально на проверяемых данных. Эскиз docs/core-concept.webp создан с ImageGen, интерфейс реализован на React и CSS.
 - [Groq API](https://console.groq.com/docs/structured-outputs) и [лимиты](https://console.groq.com/docs/rate-limits). Подбор упражнений — авторские эвристики ITER. Ответы стороннего сервиса подчиняются его условиям.
+
+## Браузерный импорт
+- public/parser/demoparser.js и demoparser_bg.wasm из [@counterstrat/demoparser 0.2.0](https://www.npmjs.com/package/@counterstrat/demoparser/v/0.2.0), форк LaihoE. MIT, текст в public/parser/LICENSE.
+- public/parser/bzip.js адаптирован из [seek-bzip 2.0.0](https://github.com/cscott/seek-bzip), MIT. Сохранены уведомления в исходнике. Адаптация для ES modules, Uint8Array и ограничения выхода.

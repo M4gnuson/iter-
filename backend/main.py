@@ -1,7 +1,6 @@
 from functools import lru_cache
-import json, re
-import os, time, secrets, hashlib, shutil, tempfile
-from pathlib import Path
+import asyncio, json, re
+import os, time, secrets, hashlib, shutil
 from typing import Literal
 from fastapi import FastAPI, Request, Depends, Response, HTTPException
 from fastapi.responses import StreamingResponse, JSONResponse
@@ -24,7 +23,9 @@ for logger in ("httpx", "httpcore"):
     logging.getLogger(logger).setLevel(logging.WARNING)
 from . import tasks as queue, coach as mentor
 
-app = FastAPI(lifespan=queue.lifespan)
+app = FastAPI(
+    lifespan=queue.lifespan, openapi_url=None if steam.PROD else "/openapi.json"
+)
 origin = (
     os.getenv("PUBLIC_URL")
     or os.getenv("RENDER_EXTERNAL_URL")
@@ -37,6 +38,15 @@ async def invalid(req, exc):
     return JSONResponse({"detail": "Проверь формат полей"}, 422)
 
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin],
+    allow_credentials=True,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "Authorization"],
+)
+
+
 limits = {}
 
 
@@ -45,10 +55,17 @@ async def guard(req: Request, call):
     path = req.url.path
     if not path.startswith("/api/"):
         res = await call(req)
+        if path == "/ready":
+            if "access-control-allow-credentials" in res.headers:
+                del res.headers["access-control-allow-credentials"]
+            res.headers["Access-Control-Allow-Origin"] = "*"
+            res.headers["Cache-Control"] = "no-store"
         res.headers["X-Content-Type-Options"] = "nosniff"
         res.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' https://avatars.steamstatic.com https://avatars.akamai.steamstatic.com; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
             if path in ("/", "/index.html")
+            else "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'"
+            if path == "/parser/worker.js"
             else "default-src 'self'"
         )
         return res
@@ -66,8 +83,14 @@ async def guard(req: Request, call):
         if path == "/api/connect/import"
         else 16384
     )
+    if (
+        req.method == "POST"
+        and "transfer-encoding" in req.headers
+        and path != "/api/upload"
+    ):
+        return JSONResponse({}, 411)
     size = req.headers.get("content-length", "0")
-    if not size.isdecimal() or int(size) > cap:
+    if len(size) > 12 or not size.isdecimal() or int(size) > cap:
         return JSONResponse({"detail": "Превышен размер файла"}, 413)
     if (
         req.method == "POST"
@@ -92,31 +115,40 @@ async def guard(req: Request, call):
     ):
         return JSONResponse({}, 403)
     minute = int(time.time() / 60)
-    key = (
-        req.client.host if req.client else "",
-        path
-        if path in ["/api/login", "/api/signup", "/api/demo", "/api/upload"]
-        or path.endswith("/coach")
-        or (
-            not path.endswith("/state")
-            and path.startswith(
-                (
-                    "/api/connections/",
-                    "/api/steam/",
-                    "/api/connect/",
-                    "/api/account/",
-                    "/api/dota/",
-                    "/api/model",
-                )
-            )
-        )
-        else "*",
-    )
-    if "/review/" in path:
-        key = (key[0], "reviews")
-    if len(limits) > 4096:
+    # Do not let arbitrary path segments create counters or bypass a bucket.
+    bucket = "*"
+    if path in {
+        "/api/login",
+        "/api/signup",
+        "/api/steam/start",
+        "/api/steam/callback",
+        "/api/demo",
+        "/api/upload",
+        "/api/connections/dota",
+    }:
+        bucket = path
+    elif "/review/" in path:
+        bucket = "reviews"
+    elif path.endswith("/coach"):
+        bucket = "coach"
+    elif not path.endswith("/state"):
+        for prefix in (
+            "/api/connections/",
+            "/api/steam/",
+            "/api/connect/",
+            "/api/account/",
+            "/api/dota/",
+            "/api/model",
+        ):
+            if path.startswith(prefix):
+                bucket = prefix
+                break
+    key = (req.client.host if req.client else "", bucket)
+    if len(limits) >= 4096 and key not in limits:
         for old in [k for k, v in limits.items() if v[0] != minute]:
             limits.pop(old, None)
+        if len(limits) >= 4096:
+            return JSONResponse({"detail": "Слишком много запросов"}, 429)
     if limits.get(key, [0])[0] != minute:
         limits[key] = [minute, 0]
     limits[key][1] += 1
@@ -141,13 +173,15 @@ async def guard(req: Request, call):
     return res
 
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[origin],
-    allow_credentials=True,
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "Authorization"],
-)
+if os.getenv("ITER_HOME") == "1":
+    from starlette.middleware.trustedhost import TrustedHostMiddleware
+    from urllib.parse import urlsplit
+
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=["localhost", "127.0.0.1", urlsplit(steam.origin()).hostname],
+        www_redirect=False,
+    )
 
 
 @app.exception_handler(IntegrityError)
@@ -182,7 +216,25 @@ class Credentials(BaseModel):
     password: str = Field(min_length=10, max_length=128)
 
 
-passwords = PasswordHasher()
+class SerialPasswords:
+    """One Argon2 allocation at a time, keeping the original hash strength."""
+
+    def __init__(self):
+        from threading import Lock
+
+        self.lock = Lock()
+        self.hasher = PasswordHasher()
+
+    def hash(self, password):
+        with self.lock:
+            return self.hasher.hash(password)
+
+    def verify(self, encoded, password):
+        with self.lock:
+            return self.hasher.verify(encoded, password)
+
+
+passwords = SerialPasswords()
 
 
 def issue(u, s, res):
@@ -326,7 +378,7 @@ def bind(s, u, g, uid, name):
     )
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=8)
 def cached_report(owner, game, snapshot):
     return games[game].report(json.loads(snapshot))
 
@@ -456,29 +508,39 @@ def details(mid: str, u=Depends(user), s=Depends(session)):
 @app.post("/api/upload")
 async def upload(
     req: Request,
-    ext: Literal["dem", "dem.gz", "dem.bz2", "json"],
+    ext: Literal["dem", "dem.gz", "dem.bz2", "json", "events"],
     u=Depends(user),
     s=Depends(session),
 ):
     if u.demo:
         raise HTTPException(403)
-    if ext != "json" and os.getenv("CLI_ONLY") == "1":
+    if ext not in ("json", "events") and os.getenv("CLI_ONLY") == "1":
         raise HTTPException(413, "На сервере выключен разбор записей")
     if s.query(Job).filter_by(user=u.id).count() >= 1000:
         raise HTTPException(429, "Лимит загрузок профиля")
     if not jobs.slots.acquire(False):
         raise HTTPException(429, "Очередь занята")
-    folder = Path(tempfile.mkdtemp())
+    folder = None
     submitted = False
     try:
+        folder = jobs.upload_dir()
         path = folder / ("upload." + ext)
         h = hashlib.sha256()
-        with path.open("wb") as f:
-            async for chunk in req.stream():
-                if f.tell() + len(chunk) > (4 if ext == "json" else 512) * 1024**2:
-                    raise HTTPException(413, "Файл слишком большой")
-                h.update(chunk)
-                f.write(chunk)
+        try:
+            async with asyncio.timeout(900):
+                with path.open("wb") as f:
+                    async for chunk in req.stream():
+                        if (
+                            f.tell() + len(chunk)
+                            > (4 if ext in ("json", "events") else 512) * 1024**2
+                        ):
+                            raise HTTPException(413, "Файл слишком большой")
+                        h.update(chunk)
+                        f.write(chunk)
+        except TimeoutError:
+            raise HTTPException(
+                408, "Загрузка заняла больше 15 минут. Повтори попытку."
+            )
         old = (
             query(s, Job, u, "cs2")
             .filter_by(digest=h.hexdigest(), status="ready")
@@ -490,13 +552,18 @@ async def upload(
             user=u.id, game="cs2", digest=h.hexdigest(), status="processing", data={}
         )
         s.add(j)
+        s.flush()
+        if os.getenv("UPLOAD_SPOOL"):
+            folder = folder.rename(folder.parent / j.id)
+            path = folder / path.name
         s.commit()
         jobs.pool.submit(jobs.process, j.id, path)
         submitted = True
         return j.id
     finally:
         if not submitted:
-            shutil.rmtree(folder, ignore_errors=True)
+            if folder:
+                shutil.rmtree(folder, ignore_errors=True)
             jobs.slots.release()
 
 
@@ -512,7 +579,7 @@ def status(jid: str, u=Depends(user), s=Depends(session)):
     j = owned(s, u, jid)
     return dict(
         status="failed"
-        if j.status == "processing" and time.time() - j.created > 480
+        if j.status == "processing" and time.time() - j.created > 900
         else j.status,
         players={key: p["name"] for key, p in j.data.get("players", {}).items()},
     )

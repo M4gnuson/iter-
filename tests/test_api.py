@@ -334,8 +334,66 @@ class Tests(unittest.TestCase):
             res = response.json()
             if res["status"] != "processing":
                 return url, res
-            time.sleep(2 if ext != "json" else 0.1)
+            time.sleep(2 if ext.startswith("dem") else 0.1)
         self.fail("worker timeout")
+
+    @patch.dict(os.environ, {"CLI_ONLY": "1"})
+    def test_browser_events(self):
+        # The free profile accepts projections but never invokes a native parser.
+        self.assertEqual(
+            self.c.post("/api/upload?ext=dem", content=b"x").status_code, 413
+        )
+        uid = "76561197964020430"
+        data = dict(
+            id="d" * 64,
+            map="de_mirage",
+            snapshots=[[10, uid, "Player", 2, 1234]],
+            events=[
+                dict(tick=t, event_name=k, is_warmup_period=False, **values)
+                for t, k, values in [
+                    (10, "round_freeze_end", {}),
+                    (
+                        11,
+                        "player_hurt",
+                        dict(
+                            attacker_steamid=uid,
+                            user_steamid="123",
+                            user_team_num=3,
+                            weapon="p250",
+                            dmg_health=120,
+                            health=0,
+                        ),
+                    ),
+                    (13, "round_end", dict(winner="T")),
+                ]
+            ],
+        )
+        with patch("backend.parser_service.subprocess.run") as native:
+            url, j = self.upload("events", json.dumps(data).encode())
+            self.assertEqual(j["players"], {uid: "Player"})
+            self.assertEqual(self.c.post(url + "?uid=" + uid).status_code, 200)
+            row = self.c.get("/api/cs2/state").json()["rows"][0]
+            self.assertEqual(row["source"], "browser")
+            self.assertEqual(row["metrics"]["ADR"], 100)
+            data["events"][1]["dmg_health"] = -1
+            self.assertEqual(
+                self.upload("events", json.dumps(data).encode())[1]["status"], "failed"
+            )
+            native.assert_not_called()
+
+    def test_worker_wakes_after_commit(self):
+        from backend import tasks
+        from backend.db import Session, Task, User
+
+        with Session.begin() as s:
+            uid = s.query(User).filter_by(name=self.credentials["name"]).one().id
+            tasks.enqueue(s, uid, "cs2", "sync", "latest", {})
+            s.flush()
+            tasks.wake.clear()
+        self.assertTrue(tasks.wake.is_set())
+        self.assertEqual(tasks.idle_timeout(), 1)
+        with Session.begin() as s:
+            s.query(Task).filter_by(user=uid).delete()
 
     def test_bad(self):
         self.assertEqual(self.upload("dem.gz", b"invalid")[1]["status"], "failed")
@@ -689,3 +747,130 @@ class Tests(unittest.TestCase):
         self.assertEqual(
             r.text, self.c.get("/api/cs2/state").json()["chat"][-1]["answer"]
         )
+
+    def test_home_recovery(self):
+        from backend import tasks, jobs
+        from backend.db import Session, Task, Job, Steam
+
+        steamid = "76561197960265799"
+        self.callback(self.assertion(steamid))
+        tasks.schedule()
+        with Session.begin() as s:
+            uid = s.get(Steam, steamid).user
+            t = s.query(Task).filter_by(user=uid, kind="sync", game="dota").one()
+            t.status, t.lease, t.due = "sync", "expired", tasks.now() + 400
+            j = Job(user=uid, game="cs2", digest="digest", status="processing", data={})
+            s.add(j)
+            blocked = Task(
+                user=uid,
+                game="cs2",
+                kind="replay",
+                ref="pending-gc",
+                status="unavailable",
+                data={"code": "encrypted", "waiting_for_gc": True},
+            )
+            s.add(blocked)
+        with patch("backend.coordinator.configured", return_value=True):
+            tasks.recover_leases()
+        with Session.begin() as s:
+            resumed = s.get(Task, blocked.id)
+            self.assertEqual(
+                (resumed.status, resumed.data), ("queued", {"code": "encrypted"})
+            )
+            s.delete(resumed)
+        with Session() as s:
+            row = s.get(Task, t.id)
+            self.assertEqual((row.status, row.lease), ("queued", None))
+            self.assertLessEqual(row.due, tasks.now())
+            with self.assertRaises(tasks.Revoked):
+                tasks.owned(s, (t.id, "expired"))
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, UPLOAD_SPOOL=tmp),
+        ):
+            folder = Path(tmp) / j.id
+            folder.mkdir()
+            (folder / "upload.json").write_text(
+                json.dumps(
+                    dict(
+                        version=1,
+                        id="f" * 64,
+                        map="de_mirage",
+                        players={
+                            "123": dict(
+                                name="test",
+                                metrics={"ADR": 90},
+                                rounds=[],
+                                weapons={},
+                                win=None,
+                            )
+                        },
+                    )
+                )
+            )
+            jobs.recover()
+            jobs.pool.submit(lambda: None).result(timeout=10)
+            self.assertFalse(folder.exists())
+            with Session() as s:
+                self.assertEqual(s.get(Job, j.id).status, "ready")
+
+    def test_home_tunnel(self):
+        from backend import steam, main
+        from urllib.parse import parse_qs, urlsplit
+
+        site = "https://iter.example.ts.net"
+        with (
+            patch.dict(os.environ, PUBLIC_URL=site),
+            patch.object(steam, "PROD", True),
+            patch.object(main, "origin", site),
+        ):
+            target = "/api/steam/start?purpose=login"
+            for headers in ({}, {"Origin": "https://example.invalid"}):
+                self.assertEqual(
+                    self.c.post(target, json={}, headers=headers).status_code, 403
+                )
+            r = self.c.post(target, json={}, headers={"Origin": site})
+            fields = parse_qs(urlsplit(r.json()["url"]).query)
+            self.assertEqual(fields["openid.realm"], [site + "/"])
+            self.assertTrue(
+                fields["openid.return_to"][0].startswith(
+                    site + "/api/steam/callback?state="
+                )
+            )
+            self.assertIn("Secure", r.headers["set-cookie"])
+            r = self.c.get("/ready", headers={"Origin": "https://example.invalid"})
+            self.assertEqual(r.headers["access-control-allow-origin"], "*")
+            self.assertNotIn("access-control-allow-credentials", r.headers)
+            self.assertNotIn(
+                "access-control-allow-origin",
+                self.c.get(
+                    "/api/cs2/state", headers={"Origin": "https://example.invalid"}
+                ).headers,
+            )
+
+    def test_home_local_model(self):
+        from backend import remote
+        import httpx
+
+        url = "http://ollama:11434/v1"
+        with (
+            patch.dict(
+                os.environ,
+                LLM_PROVIDER="ollama",
+                OLLAMA_BASE_URL=url,
+                OLLAMA_MODEL="local",
+                GROQ_API_KEY="cloud",
+            ),
+            patch.object(
+                remote.httpx,
+                "get",
+                return_value=httpx.Response(200, json={"data": [{"id": "local"}]}),
+            ) as get,
+        ):
+            result = remote.diagnostics()
+            self.assertEqual(result["provider"], "Ollama")
+            self.assertEqual(result["status"], "Модель есть в каталоге")
+            get.assert_called_once_with(
+                url + "/models", headers={"Authorization": "Bearer ollama"}, timeout=6
+            )
+            self.assertIn("max_tokens", remote.token_limit())

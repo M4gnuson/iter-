@@ -21,8 +21,6 @@ jobs:
           cache: pip
       - run: npm ci --prefix gc --ignore-scripts && npm --prefix gc test
       - run: npm ci && npm run build
-        env:
-          VITE_API_URL: ${{ vars.VITE_API_URL }}
       - run: python -m pip install -r requirements.txt playwright
       - run: python -m playwright install --with-deps chromium
       - run: python -m unittest discover -s tests -v
@@ -33,12 +31,19 @@ jobs:
           npm run dev -- --port 3000 &
           for i in {1..30}; do curl -fsS http://localhost:3000/ && curl -fsS http://127.0.0.1:8100/openapi.json && break; sleep 1; done > /dev/null
           python tests/browser.py
+      - name: Build standalone Pages landing
+        run: |
+          npm run build
+          python tests/pages.py
+        env:
+          VITE_LANDING_ONLY: "1"
+          VITE_APP_URL: ${{ vars.VITE_APP_URL || 'https://iter.invalid' }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
   pages:
     needs: verify
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.VITE_API_URL != ''
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.VITE_APP_URL != ''
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -75,10 +80,18 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           docker build -t iter:test .
-          docker run -d --name iter -p 127.0.0.1:8137:8137 -e PORT=8137 -e PRODUCTION=1 -e PUBLIC_URL=https://iter.example -e CLI_ONLY=1 iter:test
+          docker run -d --memory=512m --memory-swap=512m --name iter -p 127.0.0.1:8137:8137 -e PORT=8137 -e PRODUCTION=1 -e PUBLIC_URL=http://localhost:8137 -e CLI_ONLY=1 iter:test
           trap 'docker logs iter; docker stop iter' EXIT
           curl -fsS --retry 30 --retry-all-errors --max-time 5 --retry-delay 2 http://127.0.0.1:8137/ready
           curl -fsS http://127.0.0.1:8137/health
+          curl -fsS http://127.0.0.1:8137/parser/demoparser_bg.wasm -o /tmp/parser.wasm
+          test -s /tmp/parser.wasm
           curl -fsS http://127.0.0.1:8137/ | grep 'id="root"'
-          curl -fsS -X POST -H 'Origin: https://iter.example' -d '{}' http://127.0.0.1:8137/api/demo
+          curl -fsS -X POST -H 'Origin: http://localhost:8137' -d '{}' http://127.0.0.1:8137/api/demo
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://example.net' -d '{}' http://127.0.0.1:8137/api/demo)" = 403
+          python3 -m venv /tmp/iter-pw
+          /tmp/iter-pw/bin/pip install playwright
+          /tmp/iter-pw/bin/playwright install --with-deps chromium
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/LaihoE/demoparser/main/src/parser/test_demo.dem -o /tmp/test.dem
+          DEMO_FILE=/tmp/test.dem /tmp/iter-pw/bin/python tests/free_browser.py
+          docker stats --no-stream iter

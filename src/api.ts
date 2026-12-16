@@ -122,11 +122,11 @@ export function send(file: File, tick: (v: number) => void): Promise<string> {
   return new Promise((resolve, reject) => {
     const ext = file.name
       .toLowerCase()
-      .match(/\.(dem(?:\.gz|\.bz2)?|json)$/)?.[1];
+      .match(/\.(dem(?:\.gz|\.bz2)?|json|events)$/)?.[1];
     if (
       !ext ||
       !file.size ||
-      file.size > (ext === "json" ? 4 : 512) * 1024 ** 2
+      file.size > (ext === "json" || ext === "events" ? 4 : 512) * 1024 ** 2
     )
       return reject(Error("Проверь формат и размер файла"));
     const x = new XMLHttpRequest();

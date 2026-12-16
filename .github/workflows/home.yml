@@ -1,0 +1,63 @@
+name: Home server
+on:
+  push:
+    branches: [main, work]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: |
+          Get-ChildItem *.ps1,ops/*.ps1 | ForEach-Object {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$null,[ref]$errors)
+            if ($errors) { throw $errors[0] }
+          }
+          ./setup.ps1 -PrepareOnly
+          $before = (Get-FileHash .iter-private/steam_encryption_key).Hash
+          ./setup.ps1 -PrepareOnly -Provider ollama
+          if ((Get-FileHash .iter-private/steam_encryption_key).Hash -ne $before) { throw 'Key changed' }
+          if (git status --porcelain) { throw 'Setup leaked files' }
+  stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    env:
+      PARSER_CPUS: "2"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure isolated test server
+        shell: pwsh
+        run: |
+          ./setup.ps1 -PrepareOnly
+          docker compose --env-file .env.home -f compose.home.yaml --profile ollama config --quiet
+          ./start.ps1 -Refresh
+      - name: Import fixture via isolated parser
+        run: |
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/LaihoE/demoparser/main/src/parser/test_demo.dem -o /tmp/test.dem
+          echo '84a1a4191302bdd2a3bbb5a727842093744b1fb1a228aeec630369e44b622cb2  /tmp/test.dem' | sha256sum -c -
+          python tests/home_smoke.py
+      - name: Backup, restart and restore into a separate database
+        shell: pwsh
+        run: |
+          ./backup.ps1
+          ./stop.ps1
+          ./start.ps1
+          $file = Get-ChildItem .iter-private/backups/manual-*.dump | Select-Object -First 1
+          ./restore.ps1 -FileName $file.Name
+      - run: |
+          set -eu
+          compose() { docker compose --env-file .env.home -f compose.home.yaml "$@"; }
+          for db in iter iter_restore; do
+            test "$(compose exec -T db psql -U postgres -d "$db" -Atc 'select count(*) from matches')" = 1
+          done
+          test "$(docker inspect iter-home-parser-1 --format '{{.HostConfig.NetworkMode}}')" = none
+          test -z "$(docker port iter-home-db-1)"
+          test "$(docker port iter-home-api-1 8100)" = 127.0.0.1:8100
+          test -n "$(ls .iter-private/backups/auto-*.dump)"
+      - if: failure()
+        run: docker compose --env-file .env.home -f compose.home.yaml logs --tail 40

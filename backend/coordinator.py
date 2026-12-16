@@ -13,8 +13,16 @@ import time
 from urllib.parse import urlsplit
 
 
+class Pending(Exception):
+    pass
+
+
 class Unavailable(Exception):
     pass
+
+
+class NotProvisioned(Unavailable):
+    """Retry recent discoveries once the owner configures the service."""
 
 
 def configured():
@@ -27,7 +35,9 @@ def configured():
 
 
 def lookup(code, player):
-    if not configured() or player == os.environ["GC_STEAM_ID"]:
+    if not configured():
+        raise NotProvisioned("Сервис Steam не подключён. Загрузи запись вручную.")
+    if player == os.environ["GC_STEAM_ID"]:
         raise Unavailable("Для этой записи нужен резервный импорт")
     request = dict(
         code=code,
@@ -43,12 +53,16 @@ def lookup(code, player):
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        check=True,
+        check=False,
         timeout=55,
     )
+    if r.returncode == 3:
+        raise Unavailable("Проверь отдельную сервисную сессию Steam")
+    if r.returncode:
+        raise Pending()
     data = json.loads(r.stdout)
     if not data.get("url"):
-        raise Unavailable("Нет записи в Steam")
+        raise Pending()
     return data
 
 
@@ -60,7 +74,8 @@ def download(url, dest):
     p = urlsplit(url)
     secure = p.scheme == "https"
     if not secure and os.getenv("ALLOW_VALVE_HTTP") != "1":
-        raise Unavailable("Steam предлагает запись только по HTTP")
+        # Keep the exact host and path provided by GC and try TLS. Never downgrade.
+        secure = True
     port = 443 if secure else 80
     # Resolve once, reject reserved ranges and pin the TCP connection to that answer.
     ip = socket.getaddrinfo(p.hostname, port, socket.AF_INET, socket.SOCK_STREAM)[0][4][
@@ -81,7 +96,9 @@ def download(url, dest):
             "GET", p.path, headers={"Host": p.hostname, "Accept-Encoding": "identity"}
         )
         res = conn.getresponse()
-        if res.status in (403, 404, 410):
+        if res.status == 404:
+            raise Pending()
+        if res.status in (403, 410):
             raise Unavailable("Запись удалена или срок хранения истёк")
         if res.status != 200:
             raise OSError()

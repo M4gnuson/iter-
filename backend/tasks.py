@@ -1,9 +1,11 @@
 """One bounded worker per deployment. Durable jobs with expiring claims."""
 
 from contextlib import asynccontextmanager
-import secrets, time, tempfile, threading
+import os, secrets, time, tempfile, threading
 from pathlib import Path
 from fastapi import HTTPException
+from sqlalchemy import event, func
+from sqlalchemy.exc import IntegrityError
 from .db import Session, Task, Steam, User, Match, Account
 from . import coordinator, steam, remote, jobs
 from .timeline import clock_fields
@@ -91,6 +93,8 @@ def mark(job, status, **data):
         t.data = {**t.data, **data}
         if status in FINAL or status in ("retry", "queued"):
             t.lease = None
+            if status == "unavailable" and not data.get("waiting_for_gc"):
+                t.data = {k: v for k, v in t.data.items() if k != "waiting_for_gc"}
             t.due = now() + (
                 30 * 2 ** min(3, t.attempts - 1) if status == "retry" else 0
             )
@@ -102,7 +106,7 @@ def replay(job, uid, secret):
     with tempfile.TemporaryDirectory(prefix="iter-") as root:
         path = coordinator.download(meta["url"], Path(root))
         mark(job, "parse")
-        data = jobs.pool.submit(jobs.parse_file, path).result(timeout=185)
+        data = jobs.pool.submit(jobs.parse_file, path).result()
     if uid not in data["players"]:
         raise coordinator.Unavailable("Игрок не найден в записи")
     from .main import bind, query, save, update
@@ -154,7 +158,19 @@ def work(job):
         s.commit()
         if kind == "sync" and game == "cs2":
             result = steam.scan(s, link, None)
-            mark(job, "ready", **result)
+            if result["added"] == 5:
+                # The API scan has a bounded page size. Resume from its persisted cursor.
+                with Session.begin() as db:
+                    task = owned(db, job)
+                    task.status, task.lease, task.due, task.attempts = (
+                        "queued",
+                        None,
+                        now() + 30,
+                        0,
+                    )
+                    task.data = result
+            else:
+                mark(job, "ready", **result)
             return
     if kind == "replay":
         replay(job, uid, data["code"])
@@ -241,6 +257,16 @@ def tick():
     try:
         try:
             work(job)
+        except coordinator.Pending:
+            with Session() as s:
+                attempt = owned(s, job).attempts
+            mark(
+                job,
+                "retry" if attempt < 4 else "unavailable",
+                error="Steam пока не выдал запись. Повтори проверку позже.",
+            )
+        except coordinator.NotProvisioned as exc:
+            mark(job, "unavailable", error=str(exc), waiting_for_gc=True)
         except coordinator.Unavailable as exc:
             mark(job, "unavailable", error=str(exc))
         except Revoked:
@@ -264,22 +290,93 @@ def tick():
     return True
 
 
+@event.listens_for(Session, "before_flush")
+def track_pending(session, *_):
+    if any(isinstance(row, Task) for row in (*session.new, *session.dirty)):
+        session.info["notify_worker"] = True
+
+
+@event.listens_for(Session, "after_commit")
+def notify_worker(session):
+    # A worker awakened before COMMIT can miss an uncommitted enqueue.
+    if session.info.pop("notify_worker", False):
+        wake.set()
+
+
+def idle_timeout():
+    # Single dispatcher. Wake on commit or when a retry/lease becomes due.
+    with Session() as s:
+        due = s.query(func.min(Task.due)).filter(Task.status.in_(ACTIVE)).scalar()
+    return max(1, min(1800, due - now())) if due is not None else 1800
+
+
+def schedule():
+    # Bound transactions and tolerate a simultaneous sync from an open dashboard.
+    with Session() as s:
+        users = [uid for (uid,) in s.query(Steam.user)]
+    for uid in users:
+        if stop.is_set():
+            break
+        with Session() as s:
+            user = s.get(User, uid)
+            if user:
+                try:
+                    refresh(s, user)
+                except IntegrityError:
+                    s.rollback()
+
+
 def run():
+    period = int(os.getenv("SYNC_INTERVAL_SECONDS", "0"))
+    deadline = 0
     while not stop.is_set():
+        wake.clear()
         try:
+            if period and time.monotonic() >= deadline:
+                deadline = time.monotonic() + max(120, period)
+                schedule()
             if tick():
                 stop.wait(1)
                 continue
+            timeout = idle_timeout()
+            if period:
+                timeout = min(timeout, max(1, deadline - time.monotonic()))
+            wake.wait(timeout)
         except Exception:
-            # Lost DB connections release leases automatically after timeout.
-            stop.wait(5)
-        wake.wait(4)
-        wake.clear()
+            # Retry a lost connection without a tight loop.
+            stop.wait(15)
+
+
+def recover_leases():
+    # Single instance, one worker. Retire claims belonging to the old process.
+    with Session.begin() as s:
+        s.query(Task).filter(Task.lease.is_not(None), Task.status.in_(ACTIVE)).update(
+            dict(lease=None, status="queued", due=now()), synchronize_session=False
+        )
+
+        if coordinator.configured():
+            # Stagger only recent discoveries that never reached Steam.
+            skipped = (
+                s.query(Task)
+                .filter_by(kind="replay", game="cs2", status="unavailable")
+                .filter(Task.due >= now() - 86400)
+                .order_by(Task.due.desc())
+            )
+            delay = 0
+            for row in skipped:
+                if not row.data.get("waiting_for_gc"):
+                    continue
+                row.status, row.attempts, row.due = "queued", 0, now() + delay
+                row.data = {"code": row.data["code"]}
+                delay += 30
 
 
 @asynccontextmanager
 async def lifespan(app):
     stop.clear()
+    if os.getenv("ITER_HOME") == "1":
+        recover_leases()
+        jobs.recover()
     worker = threading.Thread(target=run, daemon=True)
     worker.start()
     try:
@@ -287,6 +384,7 @@ async def lifespan(app):
     finally:
         stop.set()
         wake.set()
+        worker.join(timeout=3)
 
 
 def review_task(s, user, g, report, retry=False):

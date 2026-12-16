@@ -8,3 +8,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 *.bdic
+.iter-private/
+.env.*
+!.env.example
+*.dump
+compose.override.yaml

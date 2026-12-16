@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from .engine import dota
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=8)
 def fetch(path, bucket):
     try:
         for delay in (0.5, 1, 0):
@@ -49,6 +49,29 @@ def detailed(uid, row):
     return dota({**data, **p, "hero_key": hero}, row["title"], data)
 
 
+def model_settings():
+    # Never send the Groq secret to the local model server.
+    if os.getenv("LLM_PROVIDER") == "ollama":
+        return (
+            os.getenv("OLLAMA_BASE_URL") or "http://127.0.0.1:11434/v1",
+            os.getenv("OLLAMA_MODEL") or "qwen2.5:7b",
+            "ollama",
+        )
+    return (
+        os.getenv("LLM_BASE_URL") or "https://api.groq.com/openai/v1",
+        os.getenv("LLM_MODEL") or "openai/gpt-oss-20b",
+        os.getenv("LLM_API_KEY") or os.getenv("GROQ_API_KEY", ""),
+    )
+
+
+def token_limit():
+    return {
+        "max_tokens"
+        if os.getenv("LLM_PROVIDER") == "ollama"
+        else "max_completion_tokens": 1200
+    }
+
+
 def enabled():
     return bool(
         os.getenv("GROQ_API_KEY")
@@ -58,8 +81,7 @@ def enabled():
 
 
 async def provider(context, q):
-    url = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1")
-    key = os.getenv("LLM_API_KEY") or os.getenv("GROQ_API_KEY", "ollama")
+    url, model, key = model_settings()
     compact = {}
     for k, value in context.items():
         candidate = dict(compact, **{k: value})
@@ -81,15 +103,11 @@ async def provider(context, q):
             url.rstrip("/") + "/chat/completions",
             headers={"Authorization": "Bearer " + key},
             json=dict(
-                model=os.getenv("LLM_MODEL", "openai/gpt-oss-20b"),
+                model=model,
                 messages=messages,
                 stream=True,
-                max_completion_tokens=1200,
-                **(
-                    {"reasoning_effort": "low"}
-                    if "gpt-oss" in os.getenv("LLM_MODEL", "gpt-oss")
-                    else {}
-                ),
+                **token_limit(),
+                **({"reasoning_effort": "low"} if "gpt-oss" in model else {}),
             ),
         ) as r:
             if r.status_code == 429:
@@ -148,8 +166,7 @@ def page(uid, offset):
 
 
 def diagnostics():
-    url = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1")
-    model = os.getenv("LLM_MODEL", "openai/gpt-oss-20b")
+    url, model, key = model_settings()
     data = dict(
         provider="Groq"
         if url.startswith("https://api.groq.com/")
@@ -163,10 +180,7 @@ def diagnostics():
         try:
             r = httpx.get(
                 url.rstrip("/") + "/models",
-                headers={
-                    "Authorization": "Bearer "
-                    + (os.getenv("LLM_API_KEY") or os.getenv("GROQ_API_KEY", "ollama"))
-                },
+                headers={"Authorization": "Bearer " + key},
                 timeout=6,
             )
             data["status"] = (

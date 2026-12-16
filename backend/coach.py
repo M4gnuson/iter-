@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from fastapi import HTTPException
 from .engine import games, comparable, VERSION, SUPPORT
 from .timeline import dated
+from .remote import model_settings, token_limit
 
 # topic, observable signals, required context, confounder, drill, control
 LIBRARY = {
@@ -343,7 +344,7 @@ def compact(report):
 def signature(report):
     return hashlib.sha256(
         json.dumps(
-            [report, os.getenv("LLM_MODEL"), os.getenv("LLM_BASE_URL")],
+            [report, *model_settings()[:2]],
             sort_keys=True,
             ensure_ascii=False,
         ).encode()
@@ -355,9 +356,8 @@ class ProviderError(Exception):
 
 
 async def generate(report, g):
-    key = os.getenv("LLM_API_KEY") or os.getenv("GROQ_API_KEY")
-    base = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
-    model = os.getenv("LLM_MODEL", "openai/gpt-oss-20b")
+    base, model, key = model_settings()
+    base = base.rstrip("/")
     context = dict(
         game=g,
         report=compact(report),
@@ -373,7 +373,7 @@ async def generate(report, g):
     payload = dict(
         model=model,
         messages=messages,
-        max_completion_tokens=1200,
+        **token_limit(),
         response_format={
             "type": "json_schema",
             "json_schema": {

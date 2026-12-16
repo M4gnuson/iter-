@@ -15,7 +15,8 @@ load_dotenv()
 url = os.getenv("DATABASE_URL") or "sqlite:///iter.db"
 if url.startswith(("postgres://", "postgresql://")):
     url = "postgresql+psycopg://" + url.split("://", 1)[1]
-db = create_engine(url, pool_pre_ping=True, hide_parameters=True)
+pool = {"pool_size": 3, "max_overflow": 2} if url.startswith("postgresql+") else {}
+db = create_engine(url, pool_pre_ping=True, hide_parameters=True, **pool)
 Session = sessionmaker(db, expire_on_commit=False)
 Base = declarative_base()
 
