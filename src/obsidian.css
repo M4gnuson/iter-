@@ -489,3 +489,8 @@ footer.wrap b {
     font-size: 27px;
   }
 }
+/* Only the two indeterminate wait indicators can loop. */
+html[data-inactive] .skeleton::before,
+html[data-inactive] .studio .thinking img {
+  animation-play-state: paused;
+}

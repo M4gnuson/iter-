@@ -114,6 +114,17 @@ function Auth({ mode }: { mode: string }) {
   );
 }
 function App() {
+  useEffect(() => {
+    const visibility = () =>
+      document.documentElement.toggleAttribute(
+        "data-inactive",
+        document.hidden,
+      );
+    visibility();
+    document.addEventListener("visibilitychange", visibility);
+    return () => document.removeEventListener("visibilitychange", visibility);
+  }, []);
+
   const [route, R] = useState(location.hash.slice(1));
   useEffect(() => {
     window.onhashchange = () => {
