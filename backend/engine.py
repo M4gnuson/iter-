@@ -354,8 +354,10 @@ def dota(r, hero, detail=None):
             if (player["player_slot"] < 128) != radiant
             for e in player.get("kills_log") or []
             if r.get("hero_id")
-            and e.get("key") == r.get("hero_key")
-            and e.get("time") is not None
+            and r.get("hero_key")
+            and e.get("key") == r["hero_key"]
+            and isinstance(e.get("time"), (float, int))
+            and -300 <= e["time"] <= r["duration"]
         ]
         if log and len(log) == m["D"]:
             for a, b, stage in [
@@ -363,7 +365,8 @@ def dota(r, hero, detail=None):
                 (600, 1500, "Mid"),
                 (1500, 99999, "Late"),
             ]:
-                m[stage + " deaths"] = sum(a <= t < b for t in log)
+                if a < r["duration"]:
+                    m[stage + " deaths"] = sum(a <= t < b for t in log)
     return dict(
         id=str(r["match_id"]),
         time=r["start_time"],
@@ -375,11 +378,14 @@ def dota(r, hero, detail=None):
         lane=r.get("lane_role"),
         advanced=bool(detail and r.get("gold_t")),
         gold=r.get("gold_t") or [],
-        items=[
-            (v["time"], v["key"])
+        items=sorted(
+            (int(v["time"]), v["key"])
             for v in (r.get("purchase_log") or [])
-            if v["time"] >= 0
-        ][:60],
+            if isinstance(v, dict)
+            and isinstance(v.get("time"), (int, float))
+            and 0 <= v["time"] <= r["duration"]
+            and isinstance(v.get("key"), str)
+        )[:60],
     )
 
 

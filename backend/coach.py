@@ -419,7 +419,7 @@ async def generate(report, g):
                 await asyncio.sleep(0.8)
 
 
-def chat_proof(state, row, report, question):
+def chat_proof(state, row, report, question, *, historical=False):
     """Freeze a small, server-only view of the evidence with each answer."""
     if not row:
         return None
@@ -458,13 +458,14 @@ def chat_proof(state, row, report, question):
     fact = next((f for f in facts if f["key"] == key), None)
     axis = axes.get(key)
     proof = dict(key=key)
-    if axis and "матч" not in q and row.get("time"):
+    if axis and not historical and "матч" not in q and row.get("time"):
         proof.update(
             kind="series", **{k: axis[k] for k in ("now", "before", "n", "sign")}
         )
     elif fact:
         proof.update(
             kind="match",
+            points=fact["points"],
             now=fact["value"],
             before=fact["before"],
             n=len(fact["points"]) - 1,

@@ -48,6 +48,7 @@ export function Overview({
   const d = s.dna[active] || s.dna[0];
   const issue = s.errors[0],
     plan = s.plans.find((p) => !p.cancelled && p.count < (p.length ?? 5));
+  const latest = s.rows.filter((x) => x.time).at(-1);
   const focus = plan || issue;
   const diff = d?.before != null ? d.now - d.before : null;
   const good = diff != null && diff * d.sign >= 0;
@@ -101,21 +102,22 @@ export function Overview({
               keys={s.dna.map((x) => x.key)}
             />
             <div className="mini-stats">
-              {s.dna
-                .filter((x) => x !== d)
-                .slice(0, 4)
-                .map((x) => (
-                  <button key={x.key} onClick={() => pick(s.dna.indexOf(x))}>
-                    {x.key}
-                    <b>{measure(x.now)}</b>
-                  </button>
-                ))}
+              {s.dna.slice(0, 4).map((x) => (
+                <button
+                  aria-pressed={x === d}
+                  key={x.key}
+                  onClick={() => pick(s.dna.indexOf(x))}
+                >
+                  {x.key}
+                  <b>{measure(x.now)}</b>
+                </button>
+              ))}
             </div>
           </>
         )}
       </section>
       <section className="focus-panel">
-        <img src="./symbol.webp" alt="" />
+        <img src="./star.webp" alt="" />
         <h3>
           Фокус <br />
           тренера
@@ -133,10 +135,30 @@ export function Overview({
               "Посмотри, чем последняя игра отличается от предыдущих. Проверь один вывод в следующем матче."}
           </p>
           <a href={url + (plan ? "training" : "coach")}>
-            {plan ? "К тренировке" : "К тренеру"} <ArrowRight size={20} />
+            {plan
+              ? "К тренировке · " + plan.count + "/" + (plan.length ?? 5)
+              : "К тренеру"}{" "}
+            <ArrowRight size={20} />
           </a>
         </div>
       </section>
+      {latest && (
+        <a className="last-link" href={url + "match/" + latest.id}>
+          <span>Последний матч · {date(latest.time)}</span>
+          <b>{latest.title}</b>
+          <strong>
+            {latest.win == null
+              ? "Без исхода"
+              : latest.win
+                ? "Победа"
+                : "Поражение"}
+          </strong>
+          <span>
+            {["K", "D", "A"].map((k) => latest.metrics[k] ?? "—").join(" / ")}
+          </span>
+          <ArrowUpRight />
+        </a>
+      )}
     </div>
   );
 }
@@ -182,7 +204,7 @@ export function MatchList({
                   (cs
                     ? /mirage|dust/i.test(r.title)
                       ? "mirageArt"
-                      : "player"
+                      : "sight"
                     : "dotaArt") +
                   '.webp")',
               }}

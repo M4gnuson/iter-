@@ -103,11 +103,16 @@ export function Print({
       role="group"
       aria-label="Player DNA по показателям"
       onPointerMove={(e) => {
-        if (e.pointerType !== "mouse") return;
-        const r = e.currentTarget.getBoundingClientRect();
+        if (
+          e.pointerType !== "mouse" ||
+          matchMedia("(prefers-reduced-motion: reduce)").matches
+        )
+          return;
+        const svg = e.currentTarget;
+        const r = svg.getBoundingClientRect();
         e.currentTarget.style.setProperty(
           "--tilt",
-          ((e.clientX - r.left) / r.width - 0.5) * 12 + "deg",
+          Math.round(((e.clientX - r.left) / r.width - 0.5) * 8) + "deg",
         );
       }}
       onPointerLeave={(e) => e.currentTarget.style.removeProperty("--tilt")}
@@ -133,82 +138,110 @@ export function Print({
       {layers
         .slice()
         .reverse()
-        .map(({ i, v, x, y, scale, sy }) => (
-          <g
-            key={i}
-            style={{
-              transform:
-                "translate(" + x + "px," + y + "px) scale(" + scale + ")",
-            }}
-            className={"slab" + (active === i ? " lit" : "")}
-          >
-            <path
-              d={outline}
-              stroke={i === active ? "#ff763a" : "#ffffff75"}
-              strokeWidth={i === active ? 7 : 2}
-              fill={v == null ? "none" : "#322d33"}
-              strokeDasharray={v == null ? "10 12" : undefined}
-            />
-            {v != null && (
-              <g clipPath={"url(#" + id + ")"}>
-                <image
-                  href="./plates.webp"
-                  y={-sy}
-                  width="1024"
-                  height="1536"
-                  preserveAspectRatio="none"
-                />
-              </g>
-            )}
-          </g>
-        ))}
-      {layers.map(({ i, v, center }, k) => {
-        const gap = layers[1]?.center - layers[0]?.center || 400;
-        return (
-          <g
-            key={k}
-            className="pick"
-            role="button"
-            aria-label={keys?.[i] || "Слой " + (i + 1)}
-            tabIndex={0}
-            aria-pressed={i === active}
-            onKeyDown={(e) => {
-              if (["Enter", " "].includes(e.key)) {
-                e.preventDefault();
-                pick(i);
-              }
-            }}
-            onClick={() => pick(i)}
-          >
-            <rect
-              x="0"
-              y={center - gap / 2}
-              width="1000"
-              height={gap}
-              fill="transparent"
-            />
-            <text
-              x="12"
-              y={center + 14}
-              fontSize={42}
-              fontFamily="monospace"
-              fill={i === active ? "#ff793d" : "currentColor"}
+        .map(({ i, v, x, y, scale, sy }) => {
+          const chosen = i === active;
+          return (
+            <g
+              key={i}
+              style={{
+                transform:
+                  "translate(" + x + "px," + y + "px) scale(" + scale + ")",
+              }}
+              className={"slab" + (chosen ? " lit" : "")}
             >
-              {String(i + 1).padStart(2, "0")}
-            </text>
-            <path
-              d={"M939 " + center + "h" + (active === i ? 57 : 22)}
-              stroke={active === i ? "#ff7130" : "currentColor"}
-              strokeWidth={active === i ? 10 : 4}
-            />
-            {v == null && (
-              <text x="885" y={center} fill="currentColor" fontSize="38">
-                —
-              </text>
-            )}
-          </g>
-        );
-      })}
+              {/* Same contour, transform and paint order for input, clipping and light.
+              The browser resolves depth and CSS perspective in screen space. */}
+              <path
+                className="pick"
+                data-layer={i}
+                d={outline}
+                stroke={v == null ? "#fbead7" : "none"}
+                strokeWidth={4}
+                strokeDasharray={v == null ? "10 12" : undefined}
+                fill={v == null ? "none" : "#322d33"}
+                role="button"
+                aria-label={
+                  (keys?.[i] || "Слой " + (i + 1)) +
+                  (v == null ? " · нет данных" : "")
+                }
+                tabIndex={chosen ? 0 : -1}
+                aria-pressed={chosen}
+                onPointerMove={(e) => {
+                  if (e.pointerType === "mouse" && !chosen) pick(i);
+                }}
+                onClick={(e) => {
+                  // Reject browser touch-target expansion into a nearby transparent gap.
+                  if (
+                    !e.detail ||
+                    document.elementFromPoint(e.clientX, e.clientY) ===
+                      e.currentTarget
+                  )
+                    pick(i);
+                }}
+                onKeyDown={(e) => {
+                  const delta = ["ArrowUp", "ArrowLeft"].includes(e.key)
+                    ? -1
+                    : ["ArrowDown", "ArrowRight"].includes(e.key)
+                      ? 1
+                      : 0;
+                  if (!delta && !["Enter", " "].includes(e.key)) return;
+                  e.preventDefault();
+                  const next = (i + delta + layers.length) % layers.length;
+                  pick(next);
+                  e.currentTarget.ownerSVGElement
+                    ?.querySelector<SVGPathElement>(
+                      '[data-layer="' + next + '"]',
+                    )
+                    ?.focus({ preventScroll: true });
+                }}
+              />
+              {v != null && (
+                <g clipPath={"url(#" + id + ")"}>
+                  <image
+                    href="./plates.webp"
+                    y={-sy}
+                    width="1024"
+                    height="1536"
+                    preserveAspectRatio="none"
+                  />
+                </g>
+              )}
+              {v != null && (
+                <path
+                  className="rim"
+                  d={outline}
+                  fill="none"
+                  stroke={chosen ? "#ff8b38" : "#ffffff75"}
+                  strokeWidth={chosen ? 6 : 2}
+                />
+              )}
+              {chosen && (
+                <g fill="#ff803b">
+                  <circle cx="887" cy="158" r="13" />
+                  <path
+                    d={"M887 158H" + (950 - x) / scale}
+                    stroke="#ff803b"
+                    strokeWidth="5"
+                  />
+                </g>
+              )}
+            </g>
+          );
+        })}
+      <g pointerEvents="none" aria-hidden="true">
+        {layers.map(({ i, center }) => (
+          <text
+            key={i}
+            x="2"
+            y={center + 14}
+            fontSize={42}
+            fontFamily="monospace"
+            fill={i === active ? "#ff8a4c" : "#cdc2bb"}
+          >
+            {String(i + 1).padStart(2, "0")}
+          </text>
+        ))}
+      </g>
     </svg>
   );
 }

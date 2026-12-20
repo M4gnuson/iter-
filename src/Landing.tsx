@@ -301,10 +301,10 @@ export function Landing({ route }: { route: string }) {
             </div>
           </div>
           <img
-            src="./player.webp"
+            src="./star.webp"
             loading="lazy"
-            width="640"
-            height="720"
+            width="627"
+            height="627"
             alt=""
           />
         </div>
@@ -340,13 +340,32 @@ export function Landing({ route }: { route: string }) {
           ))}
         </div>
       </section>
+      <section className="again">
+        <div className="wrap">
+          <div>
+            <h2>
+              ещё одну<span>?</span>
+            </h2>
+            <p>Пусть следующий матч начнётся с вывода из прошлого.</p>
+            <a className="btn hot" href="#/signup">
+              Начать развитие <ArrowUpRight />
+            </a>
+          </div>
+          <img
+            alt=""
+            src="./spiral.webp"
+            loading="lazy"
+            width="636"
+            height="627"
+          />
+        </div>
+      </section>
       <footer className="wrap">
-        <a href="#/signup">
-          <h2>
-            Начать развитие <ArrowUpRight size="1em" />
-          </h2>
-        </a>
         <Logo />
+        <b>Every game is an iteration.</b>
+        <a href="#/" onClick={() => window.scrollTo({ top: 0 })}>
+          Наверх ↑
+        </a>
       </footer>
     </>
   );

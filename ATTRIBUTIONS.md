@@ -1,6 +1,8 @@
 # Источники
 
-- Изображения key.webp, player.webp и эскиз docs/concept.webp созданы для ITER с помощью OpenAI ImageGen. Условия использования OpenAI для сгенерированного контента. Логотип, стрелки знака, график и отпечаток разработаны в проекте. docs/view* и docs/dash* — снимки работающего приложения.
+- Для Obsidian в OpenAI ImageGen созданы оригинальные изображения star, sight, spiral и mouse в public и эскизы docs/obsidian/concepts. Действуют условия OpenAI для сгенерированного контента. Галерея docs/obsidian содержит снимки локальной сборки. Старый player.webp удалён из поставки. В архивных снимках предыдущих релизов сохранилась прежняя графика.
+
+- Изображение key.webp и эскиз docs/concept.webp созданы для ITER с помощью OpenAI ImageGen. Условия использования OpenAI для сгенерированного контента. Логотип, стрелки знака, график и отпечаток разработаны в проекте. docs/view* и docs/dash* — снимки работающего приложения.
 - [Manrope](https://github.com/googlefonts/manrope) и [Golos Text](https://github.com/googlefonts/golos-text) поставляются через Fontsource. SIL OFL 1.1. Копии лицензий находятся в public.
 - [Lucide](https://lucide.dev/) — ISC и MIT для производных Feather. См. public/Lucide-LICENSE.txt.
 - [demoparser](https://github.com/LaihoE/demoparser) — MIT. Тестовая запись src/parser/test_demo.dem загружается отдельно из репозитория автора, не распространяется в ITER. Проверена версия Python demoparser2 0.42.2.

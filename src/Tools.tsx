@@ -1,6 +1,6 @@
 import { projectReplay } from "./projectReplay";
 import { useState, useEffect } from "react";
-import { Upload, ArrowUpRight } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { api, send, type State, type Game } from "./api";
 type Props = { game: Game; s: State; reload: () => Promise<void> };
 export function Import({ game, s, reload }: Props) {
@@ -26,6 +26,7 @@ export function Import({ game, s, reload }: Props) {
   useEffect(() => () => reading?.abort(), [reading]);
   function upload(file?: File) {
     if (!file || busy) return;
+    if (file.size === 0) return M("Файл пуст. Выбери другую запись.");
     if (!/\.(dem(\.gz)?|json|dem\.bz2)$/i.test(file.name))
       return M("Проверь формат файла");
     run(async () => {
@@ -100,7 +101,7 @@ export function Import({ game, s, reload }: Props) {
               upload(e.dataTransfer.files[0]);
             }}
           >
-            <Upload />
+            <img alt="" src="./mouse.webp" width="160" height="160" />
             <b>
               {s.cli_only
                 ? "Открой реплей в браузере"
@@ -111,7 +112,11 @@ export function Import({ game, s, reload }: Props) {
                 ? ".dem, .dem.gz или .dem.bz2 до 512 МиБ после распаковки · JSON до 4 МиБ"
                 : ".dem, .dem.gz, .dem.bz2 до 512 МБ или JSON до 4 МБ"}
             </span>
+            <span className="btn black">
+              {busy ? "Обрабатываем…" : "Выбрать файл"}
+            </span>
             <input
+              aria-label="Выбрать файл"
               type="file"
               accept=".dem,.gz,.bz2,.json"
               disabled={busy}

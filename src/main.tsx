@@ -8,6 +8,7 @@ import "./style.css";
 import "./app.css";
 import "./connect.css";
 import "./refine.css";
+import "./obsidian.css";
 import { createRoot } from "react-dom/client";
 import { lazy, Suspense, useState, useEffect } from "react";
 import { Landing } from "./Landing";

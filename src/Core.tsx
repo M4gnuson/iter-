@@ -91,10 +91,15 @@ export function ReviewPanel({ game, s, reload, r }: { r: Match } & Props) {
     return error ? (
       <button onClick={() => R(attempt + 1)}>{error} · Повторить</button>
     ) : (
-      <div className="skeleton" />
+      <div className="skeleton" role="status">
+        Собираем разбор матча…
+      </div>
     );
   if (!fact) return <p>{report.summary}</p>;
-  const rounds = r.rounds?.filter((x) => typeof x.damage === "number") || [];
+  const rounds =
+    r.metrics.ADR == null
+      ? []
+      : r.rounds?.filter((x) => typeof x.damage === "number") || [];
   const peak = Math.max(1, ...rounds.map((x) => +x.damage));
   const max = Math.max(...fact.points.map((p) => p.value), 1);
   const active = s.plans.find((p) => !p.cancelled && p.count < (p.length ?? 5));
@@ -323,7 +328,7 @@ export function Header({ game, s, reload, r }: Props & { r: Match }) {
             cs
               ? /mirage|dust/i.test(r.title)
                 ? "./mirageArt.webp"
-                : "./player.webp"
+                : "./sight.webp"
               : "./dotaArt.webp"
           }
         />
@@ -549,6 +554,7 @@ export function Sync({
       try {
         const x: Result = await api("sync");
         if (dead) return;
+        E("");
         D(x);
         const signature = x.tasks.map((t) => t.id + t.status).join();
         if (
@@ -572,7 +578,9 @@ export function Sync({
     if (!data)
       api("sync", {})
         .then(poll)
-        .catch((e) => E(String(e)));
+        .catch((e) => {
+          if (!dead) E(String(e));
+        });
     else poll();
     return () => {
       dead = true;
@@ -580,11 +588,18 @@ export function Sync({
     };
   }, [game, page, retry]);
   if (err)
-    return <button onClick={() => R(retry + 1)}>{err} · Обновить</button>;
+    return (
+      <div role="alert" className="sync-error">
+        {err} <button onClick={() => R(retry + 1)}>Обновить ↗</button>
+      </div>
+    );
   if (!data) return null;
   const tasks = data.tasks.filter(
     (t) => t.game === game || page === "connections",
   );
+  const failed = tasks.filter((t) =>
+    ["failed", "unavailable"].includes(t.status),
+  ).length;
   if (
     !tasks.length ||
     (!data.active &&
@@ -601,13 +616,16 @@ export function Sync({
         <RefreshCw size={17} />{" "}
         {data.active
           ? "Синхронизация · " + data.active
-          : "Последнее обновление"}
+          : failed
+            ? "Требуют внимания · " + failed
+            : "Последнее обновление"}
       </summary>
-      {tasks.slice(0, 8).map((t) => (
+      {tasks.map((t) => (
         <div key={t.id}>
           <b>
-            {t.game === "cs2" ? "CS2" : "Dota 2"} · {taskType[t.kind]} ·{" "}
-            {names[t.status]}
+            {t.game === "cs2" ? "CS2" : "Dota 2"} ·{" "}
+            {taskType[t.kind] ?? "Задача"} ·{" "}
+            {names[t.status] ?? "Уточняем статус"}
           </b>{" "}
           {t.error}
           {t.added != null ? " · новых " + t.added : ""}{" "}
@@ -637,38 +655,47 @@ export function Sync({
   );
 }
 
-function Economy({ gold }: { gold: number[] }) {
+function Economy({ gold }: { gold: (number | null)[] }) {
   const [minute, set] = useState(gold.length - 1);
-  const max = Math.max(1, ...gold);
+  const max = Math.max(1, ...gold.filter((v) => v != null));
   const points = gold.map((v, i) => [
     (i * 800) / (gold.length - 1),
-    168 - (150 * v) / max,
+    v == null ? null : 168 - (150 * v) / max,
   ]);
   const shown = Math.min(minute, gold.length - 1);
   return (
     <section className="economy">
       <h3>Золото по минутам</h3>
       <b>
-        {shown} мин · {gold[shown].toLocaleString("ru")} золота
+        {shown} мин ·{" "}
+        {gold[shown] == null
+          ? "Нет данных"
+          : gold[shown].toLocaleString("ru") + " золота"}
       </b>
       <svg role="img" aria-label="Динамика золота" viewBox="0 0 800 180">
         <path stroke="var(--rule)" d="M0 18H800M0 68H800M0 118H800M0 168H800" />
-        <polygon
-          points={"0,168 " + points.join(" ") + " 800,168"}
-          fill="#ff752f24"
-        />
-        <polyline
-          stroke="#fa6922"
-          fill="none"
-          strokeWidth="4"
-          points={points.join(" ")}
-        />
-        <circle
-          cx={points[shown][0]}
-          cy={points[shown][1]}
-          r="7"
-          fill="var(--ink)"
-        />
+        {points.map(([x, y], i) =>
+          y == null ? null : (
+            <g key={i}>
+              {i > 0 && points[i - 1][1] != null && (
+                <line
+                  x1={points[i - 1][0]!}
+                  y1={points[i - 1][1]!}
+                  x2={x!}
+                  y2={y}
+                  stroke="#fa6922"
+                  strokeWidth="4"
+                />
+              )}
+              <circle
+                cx={x!}
+                cy={y}
+                r={shown === i ? 7 : 3}
+                fill={shown === i ? "var(--ink)" : "#fa6922"}
+              />
+            </g>
+          ),
+        )}
       </svg>
       <input
         aria-label="Минута матча"
