@@ -25,6 +25,11 @@ from .jobs import Replay
 router = APIRouter()
 
 
+@router.get("/api/version")
+def app_version():
+    return {"version": "1.1.0"}
+
+
 @router.get("/health")
 def health():
     return {"status": "ok"}
