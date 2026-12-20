@@ -15,27 +15,38 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Simulate an existing 1.0 Windows checkout on Linux containers
+      - name: Simulate an existing 1.1 Windows checkout on Linux containers
         run: |
           git clone --bare . "$RUNNER_TEMP/release.git"
           git --git-dir="$RUNNER_TEMP/release.git" update-ref refs/heads/main HEAD
           git clone -b main "$RUNNER_TEMP/release.git" "$RUNNER_TEMP/home"
           cd "$RUNNER_TEMP/home"
-          git switch -c work 3ee4ef03c6da011cd37ba1e6940d6476fe8b71bb
+          git switch -c work 309d34d799d9ca3e33e24a74ccdd343cede38cca
           pwsh -File setup.ps1
           docker compose --env-file .env.home -f compose.home.yaml exec -T -w /app api python - before < "$GITHUB_WORKSPACE/tests/upgrade_fixture.py"
-          sha256sum .env.home .iter-private/{db_password,db_admin,steam_encryption_key} > "$RUNNER_TEMP/checks"
-      - name: Bootstrap new updater without editing production scripts
+          sha256sum .env.home .iter-private/{db_password,db_admin,steam_encryption_key,steam_api_key,groq_api_key,gc_refresh_token} > "$RUNNER_TEMP/checks"
+          docker volume ls --filter label=com.docker.compose.project=iter-home -q | sort > "$RUNNER_TEMP/volumes"
+          test -s "$RUNNER_TEMP/volumes"
+      - name: Use the unmodified updater from the existing 1.1 installation
         run: |
           cd "$RUNNER_TEMP/home"
-          git fetch origin main
-          git show FETCH_HEAD:update.ps1 > .git/upgrade.ps1
-          pwsh -File .git/upgrade.ps1
+          curl -fsS http://localhost:8100/api/version | grep -F '1.1.0'
+          pwsh -File update.ps1
+          curl -fsS http://localhost:8100/api/version | grep -F '1.2.0'
+          docker volume ls --filter label=com.docker.compose.project=iter-home -q | sort | diff "$RUNNER_TEMP/volumes" -
           sha256sum -c "$RUNNER_TEMP/checks"
           test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
           docker compose --env-file .env.home -f compose.home.yaml exec -T -w /app api python - after < tests/upgrade_fixture.py
           pwsh -File update.ps1
           test -s .iter-private/updates.log
+      - name: Restore the pre-update backup in an isolated database
+        shell: pwsh
+        run: |
+          Set-Location "$env:RUNNER_TEMP/home"
+          $dump = ((Get-Content .iter-private/updates.log -Tail 1) -split ' ')[2]
+          ./restore.ps1 -FileName $dump
+          $count = docker compose --env-file .env.home -f compose.home.yaml exec -T db psql -U postgres -d iter_restore -Atc 'SELECT count(*) FROM matches'
+          if ($LASTEXITCODE -ne 0 -or $count -ne '20') { throw 'Incomplete restore' }
       - name: Check legacy data in the production browser build
         run: |
           python -m pip install playwright
