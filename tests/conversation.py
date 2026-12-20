@@ -60,3 +60,45 @@ with sync_playwright() as pw:
             )
     browser.close()
     assert not errors, errors
+
+# Failed background job and retry in a disposable local account.
+with sync_playwright() as pw:
+    import secrets
+
+    browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM") or None)
+    p = browser.new_page(viewport=dict(width=320, height=720))
+    attempts = []
+
+    def task(route):
+        if route.request.method == "POST":
+            route.fulfill(json={})
+            return
+        row = dict(
+            id="fixture",
+            kind="replay",
+            game="cs2",
+            status="unavailable",
+            error="Запись истекла",
+        )
+        if attempts:
+            row.update(status="queued", error=None)
+        route.fulfill(json=dict(tasks=[row], active=int(bool(attempts))))
+
+    def retry(route):
+        attempts.append(route.request.method)
+        route.fulfill(json={})
+
+    p.route("**/api/sync", task)
+    p.route("**/api/sync/fixture/retry", retry)
+    p.goto(root + "#/signup")
+    p.locator("[name=name]").fill(secrets.token_hex(7))
+    p.locator("[name=password]").fill(secrets.token_hex(12))
+    p.get_by_role("button", name="Создать аккаунт").click()
+    p.locator(".sync-status summary").click()
+    expect(p.locator(".sync-status")).to_contain_text("Запись истекла")
+    expect(p.locator(".sync-status a")).to_have_attribute("href", "#/app/cs2/upload")
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    p.locator(".sync-status button").click()
+    expect(p.locator(".sync-status")).to_contain_text("В очереди")
+    assert attempts == ["POST"]
+    browser.close()

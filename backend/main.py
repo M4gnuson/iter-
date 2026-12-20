@@ -729,6 +729,14 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
     st = state(g, u, s)
     rows = st.pop("rows")
     row = next((x for x in rows if x["id"] == body.mid), rows[-1] if rows else None)
+    if body.mid and (not row or row["id"] != body.mid):
+        raise HTTPException(404, "Матч не найден")
+    historical = bool(row and row is not rows[-1])
+    if historical:
+        # A question from an older report must not see the next games, today's
+        # training results, or messages based on those later observations.
+        rows = [r for r in dated(rows) if r["time"] < row["time"]] + [row]
+        st.update(games[g].report(dated(rows)), plans=[], chat=[])
     context = dict(
         dna=[{k: x[k] for k in ("key", "now", "before", "n")} for x in st["dna"]],
         errors=st["errors"][:2],
@@ -762,14 +770,31 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
         else None,
     )
 
-    if body.mid and not any(x["id"] == body.mid for x in rows):
-        raise HTTPException(404, "Матч не найден")
     if row:
-        report = prepare(s, u, g, row["id"])
+        report = (
+            mentor.build(g, rows, row["id"], [])
+            if historical
+            else prepare(s, u, g, row["id"])
+        )
         if report.get("facts"):
             context["evidence"] = mentor.compact(report)
-    proof = mentor.chat_proof(st, row, report if row else {}, body.q)
+    proof = mentor.chat_proof(
+        st, row, report if row else {}, body.q, historical=historical
+    )
     if proof:
+        if proof["kind"] == "match":
+            ids = {x["mid"] for x in proof["points"]}
+            context["matches"] = [
+                dict(
+                    id=r["id"],
+                    title=r["title"],
+                    role=r.get("role"),
+                    mode=r.get("mode"),
+                    value=r["metrics"][proof["key"]],
+                )
+                for r in rows
+                if r["id"] in ids
+            ]
         context["focus_metric"] = proof
         context["guide"] = mentor.knowledge(g, proof["key"], row)
     if body.include_note and st["ai"] and body.mid in st["notes"]:
@@ -912,6 +937,20 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                         ),
                     )
                     answer += f". Максимум K — раунд {best.get('round', '—')} ({best.get('K', '—')})."
+            if proof and proof["kind"] == "match":
+                comparison = (
+                    f"Среднее за {proof['n']} предыдущих сопоставимых игр — {proof['before']}."
+                    if proof["before"] is not None
+                    else "Для сравнения нужно минимум три похожих матча с этим показателем."
+                )
+                answer = f"{row['title']} · #{row['id'][:10]} · {proof['key']} = {proof['now']}. {comparison}"
+                if proof.get("round"):
+                    answer += f" Максимум убийств — раунд {proof['round']}."
+                guide = context["guide"]
+                if guide:
+                    answer += "\n\n" + guide[0]["alternative"]
+                if proof.get("action"):
+                    answer += "\n\n" + proof["action"]
             if st["ai"]:
                 answer = (
                     "Не удалось проверить ответ модели · разбор по правилам. " + answer

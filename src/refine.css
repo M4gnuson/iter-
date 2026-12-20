@@ -1,4 +1,4 @@
-/* ITER 1.1 • type and surface system */
+/* ITER 1.2 • type and surface system */
 :root {
   --surface: #efeae5;
   --muted: #655f60;
@@ -314,13 +314,19 @@ svg.print .lit {
   filter: drop-shadow(0 0 21px #ff5200a8) brightness(1.16);
 }
 svg.print .pick {
+  pointer-events: visiblePainted;
   cursor: pointer;
   outline: none;
 }
-svg.print .pick:is(:hover, :focus-visible) rect {
-  fill: #fff2;
-  stroke: #ff7733;
-  stroke-width: 2;
+svg.print .pick:focus-visible ~ .rim {
+  stroke: #fff;
+  stroke-width: 9px;
+}
+svg.print .slab:not(.lit) {
+  filter: brightness(0.91);
+}
+svg.print .lit {
+  filter: drop-shadow(0 0 17px #ff5b0090) brightness(1.09);
 }
 .badge-main svg.print,
 .traces svg.print {

@@ -288,6 +288,59 @@ class Tests(unittest.TestCase):
                 item["metrics"][a.guard] = 0
             self.assertIn("Изменить", a.progress(plan, rs)["status"])
 
+    def test_selected_match_does_not_consult_future(self):
+        self.c.post("/api/demo")
+        data = self.c.get("/api/cs2/state").json()
+        row = data["rows"][-2]
+        self.assertEqual(row["id"], "2008")
+        self.c.post(
+            "/api/cs2/coach", json={"q": "Как изменился ADR?", "mid": row["id"]}
+        ).raise_for_status()
+        item = self.c.get("/api/cs2/state").json()["chat"][-1]
+        proof = item["proof"]
+        self.assertEqual(proof["kind"], "match")
+        self.assertEqual(proof["now"], row["metrics"]["ADR"])
+        self.assertEqual([x["mid"] for x in proof["points"]], ["2000", "2004", "2008"])
+        self.assertIsNone(proof["before"])
+        self.assertIn("минимум три", item["answer"])
+        self.assertEqual(
+            self.c.post(
+                "/api/cs2/coach", json={"q": "ADR", "mid": "not-mine"}
+            ).status_code,
+            404,
+        )
+
+    def test_missing_dota_samples(self):
+        row = dict(
+            hero_id=1,
+            hero_key="hero",
+            match_id=3,
+            start_time=1,
+            duration=1100,
+            player_slot=0,
+            deaths=1,
+            gold_t=[0] * 10 + [None],
+            lh_t=list(range(11)),
+            purchase_log=[
+                {},
+                dict(time=None),
+                dict(time=10, key="boots"),
+                dict(time=3, key="branch"),
+            ],
+        )
+        details = dict(
+            players=[dict(player_slot=128, kills_log=[dict(key="hero", time=601)])]
+        )
+        result = dota(row, "Test", details)
+        self.assertEqual(result["items"], [(3, "branch"), (10, "boots")])
+        m = result["metrics"]
+        self.assertNotIn("Early gold/min", m)
+        self.assertEqual(m["Early LH/min"], 1)
+        self.assertEqual(m["Mid deaths"], 1)
+        self.assertNotIn("Late deaths", m)
+        row["deaths"] = 2
+        self.assertNotIn("Mid deaths", dota(row, "Test", details)["metrics"])
+
     def test_coach_snapshot(self):
         self.c.post("/api/demo")
         self.c.post("/api/cs2/plan", params={"key": "FD%"})

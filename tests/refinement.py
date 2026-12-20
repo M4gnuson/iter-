@@ -20,6 +20,9 @@ with sync_playwright() as pw:
 
     def capture(name):
         p.evaluate("document.fonts.ready")
+        p.evaluate(
+            """async()=>{await Promise.all([...document.images].map(img=>{img.loading="eager";return img.decode()}))}"""
+        )
         for theme in ("light", "dark"):
             folder = out / theme
             folder.mkdir(parents=True, exist_ok=True)

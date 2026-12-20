@@ -1,6 +1,7 @@
+import { Metrics } from "./Metrics";
 import { Overview, MatchList } from "./Overview";
 import { Theme } from "./Theme";
-import { labels } from "./Crystal";
+import { measure, labels } from "./Crystal";
 import { Header, Prefs, ReviewPanel, Sync } from "./Core";
 import { Evolution, Stories } from "./History";
 import { Connections } from "./Connections";
@@ -145,7 +146,7 @@ export default function Workspace({
         ) : (
           <>
             <p role="status">
-              Подключаемся к ITER. Первый запуск сервера может занять минуту.
+              Загружаем историю {game === "cs2" ? "CS2" : "Dota 2"}…
             </p>
             <div className="skeleton" />
           </>
@@ -238,7 +239,12 @@ export default function Workspace({
           </button>
         ))}
       </div>
-      <Chart key={metric} rows={dated} metric={metric} select={match} />
+      <Chart
+        key={[metric, filter, mode].join("/")}
+        rows={dated}
+        metric={metric}
+        select={match}
+      />
     </>
   );
   const start = () =>
@@ -286,7 +292,14 @@ export default function Workspace({
       {!plan && s.plans[0] && (
         <p>
           <b>{s.plans[0].status}</b> · {s.plans[0].key} {s.plans[0].now} →{" "}
-          {s.plans[0].result}
+          {s.plans[0].result ?? "—"}
+          {!s.plans[0].cancelled && (
+            <span className="remaining">
+              Сравни серию с базой и проверь результат на следующей группе игр.
+              Один цикл не доказывает эффект упражнения.{" "}
+              <a href={url + "progress"}>Смотреть динамику ↗</a>
+            </span>
+          )}
         </p>
       )}
       {plan ? (
@@ -303,9 +316,25 @@ export default function Workspace({
             ].map(([label, v]) => (
               <span key={label}>
                 {label}
-                <b>{v}</b>
+                <b>{v ?? "—"}</b>
               </span>
             ))}
+          </div>
+          <div className="remaining">
+            <b>Осталось матчей · {(plan.length ?? 5) - plan.count}</b>
+            <p>
+              {plan.result == null
+                ? "После первого подходящего матча здесь появится изменение относительно базы."
+                : "Изменение " +
+                  plan.key +
+                  " от базы · " +
+                  (plan.result > plan.now ? "+" : "") +
+                  measure(plan.result - plan.now) +
+                  (plan.key.includes("%") ? " п. п." : "")}
+            </p>
+            {s.errors.some((x) => x.key === plan.key) && (
+              <a href={url + "errors"}>Проверить наблюдение ↗</a>
+            )}
           </div>
           {plan.evaluated?.map((mid) => (
             <a href={url + "match/" + mid} key={mid}>
@@ -378,7 +407,7 @@ export default function Workspace({
               })
             }
           >
-            Добавить демо-матч
+            {busy ? "Обновляем серию…" : "Добавить демо-матч"}
           </button>
         ) : (
           <a href={url + "connections"}>
@@ -473,20 +502,25 @@ export default function Workspace({
         ) : page === "upload" ? (
           <Import game={game} s={s} reload={load} />
         ) : page === "settings" ? (
-          <div className="stack">
-            <Theme full />
-            <p>
-              {s.name} · ITER 1.1 · Аналитика v{s.version}
-            </p>
-            <a href={url + "connections"}>
-              Игровой аккаунт · {s.account?.name || "Подключение"}{" "}
-              <ArrowUpRight size="1em" />
-            </a>
-            <Prefs {...props} />
-            <p>{s.ai ? "ИИ включён" : "Рекомендации по правилам"}</p>
-            <button className="btn black" onClick={() => run(logout)}>
-              Выйти
-            </button>
+          <div className="preferences">
+            <div className="stack user-settings">
+              <div className="theme-desk">
+                <Theme full />
+                <img src="./spiral.webp" alt="" />
+              </div>
+              <p>
+                {s.name} · ITER 1.2 · Obsidian · Аналитика v{s.version}
+              </p>
+              <a href={url + "connections"}>
+                Игровой аккаунт · {s.account?.name || "Подключение"}{" "}
+                <ArrowUpRight size="1em" />
+              </a>
+              <Prefs {...props} />
+              <p>{s.ai ? "ИИ включён" : "Рекомендации по правилам"}</p>
+              <button className="btn black" onClick={() => run(logout)}>
+                Выйти
+              </button>
+            </div>
             <Connections
               key="manage"
               demo={s.demo}
@@ -497,7 +531,13 @@ export default function Workspace({
           </div>
         ) : page === "coach" ? (
           <>
-            <Suspense fallback={<div className="skeleton" />}>
+            <Suspense
+              fallback={
+                <div className="skeleton" role="status">
+                  Открываем диалог…
+                </div>
+              }
+            >
               <Coach
                 key={current?.id}
                 game={game}
@@ -510,7 +550,7 @@ export default function Workspace({
           </>
         ) : !rows.length ? (
           <div className="empty">
-            <img alt="" src="./symbol.webp" />
+            <img alt="" src="./mouse.webp" />
             <h3>Первая итерация</h3>
             <p>
               Привяжи Steam и выбери игру. После первого матча здесь появятся
@@ -612,7 +652,12 @@ export default function Workspace({
                       <div className="examples">
                         {x.examples.map((mid) => (
                           <a key={mid} href={url + "match/" + mid}>
-                            #{mid.slice(0, 8)} <ArrowUpRight size="1em" />{" "}
+                            #{mid.slice(0, 8)} ·{" "}
+                            {measure(
+                              x.values?.find((v) => v.id === mid)?.value ??
+                                null,
+                            )}{" "}
+                            <ArrowUpRight size="1em" />{" "}
                           </a>
                         ))}
                       </div>
@@ -726,18 +771,7 @@ function Detail({
       />
       {journal}
       <h3>Показатели матча</h3>
-      <div className="metrics">
-        {Object.entries(r.metrics).map(([k, v]) => (
-          <div key={k}>
-            {k}
-            {v == null ? (
-              <small>Недостаточно данных</small>
-            ) : (
-              <b>{Math.round(v * 100) / 100}</b>
-            )}
-          </div>
-        ))}
-      </div>
+      <Metrics key={"metrics-" + r.id} match={r} />
       {r.rounds && (
         <>
           <h3>Раунды</h3>
@@ -750,7 +784,19 @@ function Detail({
             >
               #{x.round} · {x.side} · {x.won ? "Победа" : "Поражение"}
               <b>
-                {x.K} / {x.D} / {x.A} · Урон {x.damage}
+                {x.K} / {x.D} / {x.A} · Урон{" "}
+                {r.metrics.damage == null ? "—" : x.damage}
+              </b>
+              <b>
+                {[
+                  +x.FK ? "Первый фраг" : "",
+                  +x.FD ? "Первая смерть" : "",
+                  +x.trades ? "Размен" : "",
+                  +x.traded ? "Тебя разменяли" : "",
+                  +x.clutch ? (+x.clutchWon ? "Клатч выигран" : "Клатч") : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </b>
             </div>
           ))}
@@ -768,7 +814,7 @@ function Detail({
           <summary>Золото по минутам</summary>
           {r.gold.map((v, i) => (
             <div className="row" key={i}>
-              {i} мин <b>{v}</b>
+              {i} мин <b>{v ?? "—"}</b>
             </div>
           ))}
         </details>

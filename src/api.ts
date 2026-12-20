@@ -16,7 +16,7 @@ export type Match = {
   rounds?: Record<string, number | string>[];
   weapons?: Record<string, number>;
   items?: [number, string][];
-  gold?: number[];
+  gold?: (number | null)[];
   advanced?: boolean;
   minutes?: number;
   lane?: number;
@@ -71,6 +71,7 @@ export type State = {
   errors: (Axis & {
     exercise: string;
     examples: string[];
+    values?: { id: string; value: number }[];
     confidence: string;
     threshold: number;
     context?: string;
@@ -89,6 +90,7 @@ export type State = {
       goal?: { target: number; count: number; length: number };
       action?: string;
       round?: number;
+      points?: { mid: string; value: number }[];
     };
     mode?: string;
     q: string;

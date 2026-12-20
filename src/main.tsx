@@ -8,6 +8,7 @@ import "./style.css";
 import "./app.css";
 import "./connect.css";
 import "./refine.css";
+import "./obsidian.css";
 import { createRoot } from "react-dom/client";
 import { lazy, Suspense, useState, useEffect } from "react";
 import { Landing } from "./Landing";
@@ -113,6 +114,17 @@ function Auth({ mode }: { mode: string }) {
   );
 }
 function App() {
+  useEffect(() => {
+    const visibility = () =>
+      document.documentElement.toggleAttribute(
+        "data-inactive",
+        document.hidden,
+      );
+    visibility();
+    document.addEventListener("visibilitychange", visibility);
+    return () => document.removeEventListener("visibilitychange", visibility);
+  }, []);
+
   const [route, R] = useState(location.hash.slice(1));
   useEffect(() => {
     window.onhashchange = () => {

@@ -181,6 +181,12 @@ with sync_playwright() as pw:
             p.locator(".story").screenshot(path="/tmp/story.png")
         click("К раунду ↓")
         assert p.evaluate("document.activeElement.id.startsWith('round-')")
+        p.locator(".lab .switch button").last.click()
+        expect(p.locator(".lab section").first).to_contain_text("ADR")
+        p.locator(".lab nav button").first.click()
+        assert p.evaluate("document.activeElement.id.startsWith('round-')")
+        if os.getenv("OBSIDIAN"):
+            p.screenshot(path=os.environ["OBSIDIAN"] + "/replay.png", full_page=True)
         click("Dota 2")
         click("Импорт матчей")
         p.locator("[name=uid]").fill("70388657")
@@ -191,5 +197,7 @@ with sync_playwright() as pw:
         click("Загрузить детали")
         expect(p.get_by_text("Получаем…")).to_have_count(0, timeout=30000)
         assert not p.locator("[role=alert]").count()
+        if os.getenv("OBSIDIAN"):
+            p.screenshot(path=os.environ["OBSIDIAN"] + "/opendota.png", full_page=True)
     assert not errors, errors
     print("Browser checks passed")

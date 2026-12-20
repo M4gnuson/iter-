@@ -35,7 +35,7 @@ function Reply({
   return (
     <div className="message">
       <b className="author">
-        <img src="./symbol.webp" alt="" />
+        <img src="./star.webp" alt="" />
         Тренер{" "}
         <small>
           {item.mode === "ai" ? "ИИ" : item.mode ? "По правилам" : ""}
@@ -118,6 +118,16 @@ function Reply({
           </div>
         </div>
       )}
+      {p?.points?.length && (
+        <details className="proof-links">
+          <summary>Матчи в сравнении · {p.points.length}</summary>
+          {p.points.map((x) => (
+            <a key={x.mid} href={url + "match/" + x.mid}>
+              #{x.mid.slice(0, 10)} · {p.key} {measure(x.value)} ↗
+            </a>
+          ))}
+        </details>
+      )}
       {p?.goal && (
         <p>
           <b>
@@ -183,7 +193,8 @@ export default function Coach({ s, game, mid, reload, choose }: Props) {
   const url = "#/app/" + game + "/",
     row = s.rows.find((x) => x.id === mid);
   const last = s.chat.at(-1),
-    metric = game === "cs2" ? "ADR" : "GPM";
+    metric =
+      game === "cs2" ? "ADR" : row?.role?.includes("support") ? "KP%" : "GPM";
   useEffect(() => () => ctrl.current?.abort(), []);
   useEffect(() => {
     const box = thread.current;
@@ -261,7 +272,7 @@ export default function Coach({ s, game, mid, reload, choose }: Props) {
       >
         {!last && !busy && (
           <div className="coach-welcome">
-            <img src="./symbol.webp" alt="" />
+            <img src="./star.webp" alt="" />
             <h2>{row ? "Что разберём?" : "Начнём с матча"}</h2>
             <p>
               {row
@@ -283,7 +294,7 @@ export default function Coach({ s, game, mid, reload, choose }: Props) {
           <div>
             <div className="question">{q}</div>
             <div role="status" className="thinking">
-              <img src="./symbol.webp" alt="" />
+              <img src="./star.webp" alt="" />
               {reply || "Сверяю с матчами…"}
             </div>
           </div>

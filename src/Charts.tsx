@@ -1,6 +1,7 @@
 import { ArrowUpRight } from "lucide-react";
 import { useState } from "react";
 import { Print, magnitude, labels, measure } from "./Crystal";
+import { definitions } from "./Metrics";
 import { date, type Match, type Axis } from "./api";
 export function Chart({
   rows,
@@ -12,15 +13,16 @@ export function Chart({
   select: (v: string) => void;
 }) {
   const [index, I] = useState(-1);
-  const valid = rows.filter((x) => x.metrics[metric] != null).slice(-30);
+  const recent = rows.slice(-30);
+  const valid = recent.filter((x) => x.metrics[metric] != null);
   const values = valid.map((x) => Number(x.metrics[metric]));
   const min = Math.min(...values),
     max = Math.max(...values),
     n = values.length;
   if (!n) return <p>Недостаточно данных</p>;
   const pts = values.map((v, i) => [
-    n === 1 ? 415 : 54 + (720 * i) / (n - 1),
-    190 - (155 * (v - min)) / (max - min || 1),
+    n === 1 ? 415 : 100 + (674 * i) / (n - 1),
+    max === min ? 112.5 : 190 - (155 * (v - min)) / (max - min),
   ]);
   const idx = index >= 0 && index < n ? index : n - 1;
   const current = valid[idx];
@@ -43,18 +45,28 @@ export function Chart({
             <stop offset="1" stopColor="#ff5000" stopOpacity="0" />
           </linearGradient>
         </defs>
-        {[0, 0.5, 1].map((t) => (
+        {(max === min ? [0.5] : [0, 0.5, 1]).map((t) => (
           <g key={t}>
             <text x="0" y={195 - 155 * t}>
               {+(min + t * (max - min)).toFixed(1)}
             </text>
-            <path d={"M54 " + (190 - 155 * t) + "H774"} stroke="#ddd" />
+            <path
+              d={"M100 " + (190 - 155 * t) + "H774"}
+              className="grid-line"
+            />
           </g>
         ))}
-        <polygon
-          points={"54,210 " + pts.join(" ") + " 774,210"}
-          fill="url(#fade)"
+        <path
+          d={"M" + pts[idx][0] + " 15V202"}
+          stroke="var(--accent)"
+          strokeDasharray="4 5"
         />
+        {n > 1 && (
+          <polygon
+            points={"100,210 " + pts.join(" ") + " 774,210"}
+            fill="url(#fade)"
+          />
+        )}
         <polyline
           points={pts.join(" ")}
           stroke="var(--hot)"
@@ -72,14 +84,22 @@ export function Chart({
               strokeWidth="3"
             />
             <rect
-              x={x - 360 / n}
+              x={i === 0 ? 36 : (x + pts[i - 1][0]) / 2}
               y="10"
-              width={720 / n}
+              width={
+                (i === n - 1 ? 797 : (x + pts[i + 1][0]) / 2) -
+                (i === 0 ? 36 : (x + pts[i - 1][0]) / 2)
+              }
               height="200"
               fill="transparent"
             />
-            {i % Math.ceil(n / 6) === 0 && (
-              <text x={x} y="233" textAnchor="middle">
+            {(i === n - 1 ||
+              (n - i > Math.ceil(n / 5) && i % Math.ceil(n / 5) === 0)) && (
+              <text
+                x={x}
+                y="233"
+                textAnchor={i === n - 1 ? "end" : i === 0 ? "start" : "middle"}
+              >
                 {date(valid[i].time)}
               </text>
             )}
@@ -95,6 +115,11 @@ export function Chart({
         onChange={(e) => I(+e.target.value)}
       />
       <small>
+        {recent.length > n && (
+          <>
+            Пропущено игр без {metric} · {recent.length - n}.{" "}
+          </>
+        )}
         Среднее за {window.length} игр до выбранной включительно · {rolling}
       </small>
     </div>
@@ -102,7 +127,7 @@ export function Chart({
 }
 export function DNA({ data }: { data: Axis[] }) {
   const [a, A] = useState(0),
-    d = data[a];
+    d = data[a] || data[0];
   const [past, P] = useState(false);
   if (!d) return <p>Недостаточно данных</p>;
   return (
@@ -122,9 +147,19 @@ export function DNA({ data }: { data: Axis[] }) {
           active={a}
           pick={A}
         />
-        <small>
-          ITER / CORE　 ·　 {String(a + 1).padStart(2, "0")}　 /　 {d.key}
-        </small>
+        <div className="instrument">
+          <small>
+            СЛОЙ {String(a + 1).padStart(2, "0")} · {d.key}
+          </small>
+          <b>{measure(past ? d.before : d.now)}</b>
+          <span>
+            {d.before == null
+              ? "Нет базы"
+              : (d.now > d.before ? "+" : "") +
+                measure(d.now - d.before) +
+                (d.key.includes("%") ? " п. п." : "")}
+          </span>
+        </div>
       </div>
       <div className="layers">
         <div>
@@ -157,6 +192,7 @@ export function DNA({ data }: { data: Axis[] }) {
         ))}
         <div className="decode" aria-live="polite">
           <h3>{labels[d.key] || d.key}</h3>
+          <p>{definitions[d.key]} </p>
           <p>
             {d.before == null
               ? "Пока нет предыдущей серии."
