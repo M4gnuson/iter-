@@ -17,6 +17,7 @@ from backend.db import (
 )
 from backend.main import demo, games, digest, passwords, save, matches, state
 from backend.steam import cipher
+from backend.timeline import clock_fields
 
 with Session.begin() as s:
     user = s.query(User).filter_by(name="migration-test").first()
@@ -57,13 +58,17 @@ with Session.begin() as s:
                 )
             )
             for i in range(10):
-                save(s, user, game, demo(game, i, int(time.time()) - (10 - i) * 86400))
+                row = demo(game, i, int(time.time()) - (10 - i) * 86400)
+                row.update(
+                    clock_fields("gc" if game == "cs2" else "opendota", row["time"])
+                )
+                save(s, user, game, row)
             data = matches(s, user, game)
             s.add(
                 Plan(
                     **kw,
                     data=games[game].start(
-                        data, "ADR" if game == "cs2" else "GPM", int(time.time())
+                        data, "ADR" if game == "cs2" else "D/10", int(time.time())
                     ),
                 )
             )
