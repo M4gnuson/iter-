@@ -3,18 +3,18 @@ Every game is an iteration.
 
 Персональные разборы CS2 и Dota 2. Сравни свои последние матчи с предыдущими, выбери одну цель и проверь её через 4–7 подходящих игр. В демо можно пройти весь цикл без Steam, ключей и регистрации.
 
-[Вход](docs/login1440.webp) · [Подключения](docs/hub1440.webp) · [Главная](docs/view1440.webp) · [Мобильный экран](docs/view390.webp) · [Профиль](docs/profile1440.webp) · [Проверки и ограничения](PROGRESS.md)
+[Новое в ITER 1.1](CHANGELOG.md) · [Обновление с 1.0](WINDOWS.md#upgrade) · [Галерея обеих тем](docs/design/README.md) · [Проверки](PROGRESS.md)
 
-![Отчёт о матче CS2](docs/core-cs21440.webp)
+![Обзор CS2](docs/design/dark/overview-1440.webp)
 
 ## Основной запуск на Windows
 
 [Пошаговая инструкция для владельца](WINDOWS.md) · [Устройство сервера](ARCHITECTURE.md) · [Безопасность](SECURITY.md)
 
-Установи Git и Docker Desktop с WSL 2, запусти Linux containers. В PowerShell перейди в локальную копию ветки work. Для первой установки клонируй её в папку вне облачной синхронизации.
+Установи Git и Docker Desktop с WSL 2, запусти Linux containers. В PowerShell перейди в локальную копию ветки main. Для первой установки клонируй её в папку вне облачной синхронизации.
 
 ```powershell
-git clone --branch work https://github.com/M4gnuson/iter-.git ITER
+git clone --branch main https://github.com/M4gnuson/iter-.git ITER
 Set-Location .\ITER
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -AutoStart
 ```
@@ -67,7 +67,7 @@ npm.cmd run build
 
 В отчёте матча раскрой «Журнал матча». Запиши, что получилось и что стоит повторить, поставь оценку от 1 до 5. Сохрани запись. При подключённой модели ты можешь приложить её к вопросу в чате этого матча. По умолчанию заметки остаются в ITER.
 
-В «Профиле» выбери «Скачать PNG», чтобы сохранить [паспорт игрока](docs/passport.webp) размером 1200 × 750. У каждой игры свой набор показателей. Проверь имя на карточке перед публикацией.
+В «Профиле» выбери «Скачать PNG», чтобы сохранить [паспорт игрока](docs/design/light/profile-1440.webp) размером 1200 × 750. У каждой игры свой набор показателей. Проверь имя на карточке перед публикацией.
 
 ## Подключения
 

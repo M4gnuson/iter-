@@ -2,15 +2,74 @@
 
 Обычному игроку нужен браузер. На компьютере владельца работают сайт, API, PostgreSQL, очередь и парсер. Для доступа через интернет выбрали [Tailscale Funnel](https://tailscale.com/kb/1223/funnel). Адрес выдаёт Tailscale, отдельный домен и проброс портов на роутере не нужны. Сначала проверь всё локально. Публикация через Funnel открывает сайт всем, у кого есть ссылка, включая регистрацию и расход ресурсов.
 
+<a id="upgrade"></a>
+## Обновление установленного ITER до 1.1
+
+Дождись принятия PR в **main** и успешных проверок. Переустанавливать Docker, менять Funnel, выполнять setup или создавать новый каталог не нужно. Сохрани защищённую внешнюю копию .env.home и .iter-private, включая секреты и резервные копии. Закрой другие процессы обновления. Оставь Docker Desktop и Tailscale запущенными. Не обновляйся во время обработки реплея. Понадобится место под ещё один образ и копию БД.
+
+**Разовый переход со старого update.ps1.** В версии 1.0 скрипт получает только текущую ветку. Если это work, старый скрипт не увидит релиз в main. Чтобы сразу применить новые проверки и на work, и на main, открой обычный Windows PowerShell и выполни блок целиком. Временный файл сохраняется внутри .git, рабочая копия скрипта остаётся чистой. Перед запуском сверь origin с репозиторием владельца и полученный SHA с принятым релизом на GitHub.
+
+```powershell
+Set-Location C:\Users\anton\Documents\ITER
+git remote get-url origin
+git branch --show-current
+git status --short
+git fetch origin main
+if ($LASTEXITCODE -ne 0) { throw 'Fetch failed' }
+git log -1 --oneline FETCH_HEAD
+```
+
+Если есть локальные изменения, ветка отличается от main или work, SHA не соответствует релизу или origin не указывает на M4gnuson/iter-, остановись и сверь историю. Не делай принудительный сброс. После проверки выполни в той же папке
+
+```powershell
+$updater = git show FETCH_HEAD:update.ps1
+if ($LASTEXITCODE -ne 0 -or !$updater) { throw 'Cannot read updater' }
+$updater | Set-Content -Encoding ASCII .git\upgrade.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.git\upgrade.ps1
+```
+
+**Последующие обновления** из этой же папки выполняются обычной командой
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\update.ps1
+```
+
+Новая версия обновляет обе допустимые локальные ветки из origin/main исключительно через fast-forward, не переименовывает локальную ветку и ничего не отправляет в GitHub. При расхождении истории остановится. Не выполняй затем pull из устаревшей origin/work. При желании после успешного перехода с work создай локальную main на уже проверенном коммите командой `git switch -c main --track origin/main`, только если локальной main ещё нет и SHA HEAD совпадает с origin/main.
+
+Скрипт проверит конфигурацию, имена томов, образ PostgreSQL и URL. Затем соберёт новый образ в отдельном worktree. Перед переключением он остановит API, выполнит backup.ps1, запишет исходный SHA, новый SHA и имя копии в .iter-private/updates.log. При старте пройдёт Alembic. Проверяются /health, /ready, /api/version, HTML и сокет парсера. Открой свой обычный HTTPS-адрес, проверь /api/version (1.1.0), профиль, обе игры, чат, заметку и активную программу. Старый лендинг и новая серверная сборка совместимы в обе стороны. Если Pages обновится раньше, на старом сервере выбор темы может отличаться.
+
+**Если произошла ошибка** до переключения кода, проверь HEAD и сообщение. При сбое сборки старый сервер продолжает работать. При сбое резервирования скрипт пытается вернуть API. Если версия не менялась, можно запустить start.ps1. Сохрани журнал ошибки без секретов.
+
+Если код уже обновился, закрывай внешний доступ на время восстановления. Для отката 1.1 к предыдущей 1.0 со схемой 003 и исправной базой проверь последнюю запись журнала и старый SHA. Выполняй команды только при чистом git status и наличии обоих проверенных образов. На ошибке любой команды остановись.
+
+```powershell
+Get-Content .iter-private\updates.log -Tail 1
+$previous = ((Get-Content .iter-private\updates.log -Tail 1) -split ' ')[0]
+git show -s --oneline $previous
+docker image inspect "iter-home-app:previous-$previous" --format '{{.Id}}'
+```
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\stop.ps1
+if ($LASTEXITCODE -ne 0) { throw 'Stop failed' }
+git switch --detach $previous
+if ($LASTEXITCODE -ne 0) { throw 'Check checkout' }
+docker image tag "iter-home-app:previous-$previous" iter-home-app:local
+if ($LASTEXITCODE -ne 0) { throw 'Check image' }
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start.ps1
+```
+
+Так новые матчи остаются в БД. В detached HEAD обновление заблокировано. Для возврата к исправленной версии выбери проверенную ветку и убедись, что код и тег образа совпадают, при необходимости запусти start.ps1 -Refresh. Если БД повреждена или новая схема несовместима, не запускай старое приложение поверх неё. Восстанови согласованный дамп в отдельную iter_restore по разделу 6, проверь его и лишь затем переключи базу и совместимый код. Данные, записанные после создания дампа, в копию не входят. Не удаляй исходный том и не запускай docker compose down -v.
+
 ## 1. Подготовь Windows
 
 1. Установи [Git для Windows](https://git-scm.com/download/win) и [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) с движком WSL 2 и Linux containers. Если установщик просит WSL, выполни в PowerShell администратора `wsl --install`, перезагрузись, затем `wsl --update`. Включи виртуализацию, если Docker об этом просит. Используй актуальный Docker Desktop с Compose 2.30+.
 2. Запусти Docker Desktop и дождись готовности движка. В Settings → General включи запуск при входе в Windows. На ПК с 16 ГБ оставь Docker около 8 ГБ и минимум четыре логических процессора. Если в WSL доступны только два, см. раздел 7. Для Groq видеокарта не нужна.
-3. Открой обычный PowerShell под своей учётной записью. Используй локальную папку NTFS вне OneDrive. Если уже работаешь в актуальной копии ветки work, перейди в неё и пропусти клонирование. Не создавай вторую установку с другими секретами на том же движке Docker.
+3. Открой обычный PowerShell под своей учётной записью. Используй локальную папку NTFS вне OneDrive. Если уже работаешь в актуальной копии ветки main, перейди в неё и пропусти клонирование. Не создавай вторую установку с другими секретами на том же движке Docker.
 
 ```powershell
 Set-Location $HOME
-git clone --branch work https://github.com/M4gnuson/iter-.git ITER
+git clone --branch main https://github.com/M4gnuson/iter-.git ITER
 Set-Location .\ITER
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -AutoStart
 ```
@@ -71,7 +130,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -SteamGC
 
 1. Проверь, что репозиторий поддерживает [GitHub Pages](https://docs.github.com/pages). Для GitHub Free нужен публичный репозиторий. Не меняй видимость репозитория без проверки истории на секреты.
 2. В Settings → Pages выбери GitHub Actions. В Settings → Secrets and variables → Actions → Variables создай **VITE_APP_URL**. Значение — HTTPS-адрес Funnel без пути и без `/#`. Это публичный адрес. Ключи и пароли сюда не помещай.
-3. После проверки перенеси ветку work в main через обычный merge. При push в main workflow ITER проверит сайт и опубликует лендинг. Если уже перенёс код до задания переменной, запусти Actions → ITER → Run workflow на main. Итоговый адрес смотри в Settings → Pages.
+3. При push в main workflow ITER проверит сайт и опубликует лендинг. Если уже перенёс код до задания переменной, запусти Actions → ITER → Run workflow на main. Итоговый адрес смотри в Settings → Pages.
 4. Проверь «Войти». Страница проверяет /ready без cookies и переходит на HTTPS-сервер. Регистрация, демо, кабинет и Steam работают там. При выключенном ПК остаются лендинг, пояснение и повторная проверка. CROSS_SITE оставь равным 0.
 
 ## 5. Повседневные команды
@@ -85,7 +144,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\update.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\stop.ps1
 ```
 
-Выбирай одну нужную строку. Stop останавливает контейнеры, сохраняет тома. Для снятия автозапуска используй `setup.ps1 -NoAutoStart -PrepareOnly`. Update проверяет чистую рабочую копию и возможность fast-forward текущей ветки, останавливает API, делает резервную копию, обновляет код и пересобирает приложение. При ошибке проверь сообщение и копию до продолжения. Не используй принудительный сброс истории.
+Выбирай одну нужную строку. Stop останавливает контейнеры, сохраняет тома. Для снятия автозапуска используй `setup.ps1 -NoAutoStart -PrepareOnly`. Update проверяет чистую рабочую копию и возможность fast-forward из main, собирает образ до остановки API, делает резервную копию, обновляет код и запускает приложение. При ошибке проверь сообщение и копию до продолжения. Не используй принудительный сброс истории.
 
 ## 6. Данные и восстановление
 

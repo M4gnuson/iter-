@@ -25,3 +25,9 @@
 ## Браузерный импорт
 - public/parser/demoparser.js и demoparser_bg.wasm из [@counterstrat/demoparser 0.2.0](https://www.npmjs.com/package/@counterstrat/demoparser/v/0.2.0), форк LaihoE. MIT, текст в public/parser/LICENSE.
 - public/parser/bzip.js адаптирован из [seek-bzip 2.0.0](https://github.com/cscott/seek-bzip), MIT. Сохранены уведомления в исходнике. Адаптация для ES modules, Uint8Array и ограничения выхода.
+
+## ITER 1.1
+
+- OpenAI ImageGen создал эскизы в docs/design/concepts и изображения public/plates.webp, symbol.webp, mirageArt.webp, dotaArt.webp, trainingArt.webp. Условия OpenAI для сгенерированного контента. Архитектурная иллюстрация и клинок служат оформлением, не воспроизводят тактическую карту или модель из игры.
+- Графика слоёв, компоновка и графики реализованы в ITER. docs/design/light и dark — собственные снимки приложения из Chromium. Для преобразования снимков в WebP использован ImageMagick.
+- react-markdown и remark-gfm, проект unified, лицензия MIT. Версии зафиксированы в package-lock.json.
