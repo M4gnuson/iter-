@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { call, date, type Game, type Axis, type Match, type Plan } from "./api";
-import { Print } from "./Landing";
+import { Print, magnitude } from "./Crystal";
 import "./history.css";
 type Episode = { at: number; title: string; detail: string };
 export function Stories({ match, game }: { match: Match; game: Game }) {
@@ -157,19 +157,8 @@ export function Evolution({
       <Print
         pick={A}
         active={active}
-        values={stats.map((a) => {
-          const val = a[side].value;
-          return val == null
-            ? 0
-            : Math.min(
-                1,
-                Math.max(
-                  0.05,
-                  0.5 +
-                    (a.sign * (val - a.median)) / (2 * Math.max(1, a.median)),
-                ),
-              );
-        })}
+        keys={stats.map((x) => x.key)}
+        values={stats.map((x) => magnitude(x, x[side].value))}
       />
     );
   }

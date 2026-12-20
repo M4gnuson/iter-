@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                     json={"status": "ready"},
                     headers={"Access-Control-Allow-Origin": "*"},
                 )
-            if r.url == origin + "/" and online:
+            if r.url == origin + "/?theme=dark" and online:
                 return route.fulfill(body="app")
             route.abort()
 
@@ -44,8 +44,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             p.screenshot(path=f"/tmp/pages-{w}.png")
         online = True
         p.get_by_text("Проверить снова").click()
-        p.wait_for_url(origin + "/#/signup", timeout=10000)
-        assert set(seen) == {origin + "/ready", origin + "/"}
+        p.wait_for_url(origin + "/?theme=dark#/signup", timeout=10000)
+        assert set(seen) == {origin + "/ready", origin + "/?theme=dark"}
         p.close()
     browser.close()
     server.shutdown()

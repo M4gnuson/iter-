@@ -1,40 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, ArrowUpRight } from "lucide-react";
-import type { State, Game, Axis } from "./api";
+import type { State, Game } from "./api";
 
-// A field of nested contour lines, displaced by the personal metric deltas.
-function impression(ctx: CanvasRenderingContext2D, axes: Axis[]) {
-  ctx.save();
-  ctx.translate(964, 414);
-  ctx.rotate(0.17);
-  const change = axes.map(
-    (a) => (a.sign * (a.now - a.median)) / Math.max(1, a.median),
-  );
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 181, 266, 0, 0, 2 * Math.PI);
-  ctx.clip();
-  ctx.lineWidth = 7;
-  ctx.lineCap = "round";
-  for (let ring = 1; ring < 37; ring++) {
-    const k = change[ring % change.length] || 0;
-    const gap = ring % 5 === 0 ? 0.12 : 0.018;
-    const start = ring * 0.64 + gap;
-    ctx.beginPath();
-    for (let j = 0; j <= 250; j++) {
-      const t = start + (j * (Math.PI * 2 - gap * 2)) / 250;
-      const r = ring * 12;
-      const y = Math.sin(t) * r * 1.22 + 64;
-      const x =
-        Math.cos(t) * r * (0.94 + 0.08 * Math.sin(t)) +
-        25 * Math.sin(y * 0.018 + 0.4) +
-        Math.sin(3 * t) * Math.max(-3, Math.min(3, k * 12));
-      ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-function draw(canvas: HTMLCanvasElement, s: State, game: Game) {
+import { passportCore } from "./Crystal";
+function draw(
+  canvas: HTMLCanvasElement,
+  s: State,
+  game: Game,
+  image: HTMLImageElement | null,
+) {
   const c = canvas.getContext("2d")!;
   c.fillStyle = "#ffbfdf";
   c.fillRect(0, 0, 1200, 750);
@@ -100,7 +74,7 @@ function draw(canvas: HTMLCanvasElement, s: State, game: Game) {
     text(String(now) + (key.includes("%") ? "%" : ""), x, 644, 71, 665, 194);
     if (i) c.fillRect(x - 18, 520, 2, 130);
   });
-  if (s.dna.length) impression(c, s.dna);
+  if (s.dna.length) passportCore(c, s.dna, image);
   else text("Недостаточно данных", 60, 585, 46);
 }
 export function Passport({ s, game }: { s: State; game: Game }) {
@@ -108,9 +82,18 @@ export function Passport({ s, game }: { s: State; game: Game }) {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     let alive = true;
-    document.fonts.ready.then(() => {
+    setReady(false);
+    const plate = new Image();
+    plate.src = "./plates.webp";
+    Promise.all([
+      document.fonts.ready,
+      plate
+        .decode()
+        .then(() => plate)
+        .catch(() => null),
+    ]).then(([, image]) => {
       if (alive && ref.current) {
-        draw(ref.current, s, game);
+        draw(ref.current, s, game, image);
         setReady(true);
       }
     });

@@ -316,51 +316,68 @@ export function Header({ game, s, reload, r }: Props & { r: Match }) {
   )[r.source];
   return (
     <>
-      <h1 className="match-heading">
-        {r.title.replace(/^de_/, "")}{" "}
-        {m.Rounds != null && m.won != null && (
-          <span title="Счёт в учтённых раундах">
-            {m.won} : {m.Rounds - m.won}
-          </span>
-        )}
-      </h1>
-      <div className="match-meta">
-        <span>{source}</span>
-        <span>
-          {r.time
-            ? new Date(r.time * 1000).toLocaleString("ru", {
-                dateStyle: "medium",
-                timeStyle: "short",
-              })
-            : "Дата неизвестна"}
-          {r.time_source === "manual" ? " · вручную" : ""}
-        </span>
-        {r.minutes && (
-          <span>
-            {cs ? "≈ " : ""}
-            {r.minutes} мин
-          </span>
-        )}
-        <span>
-          {r.win == null ? "Исход неизвестен" : r.win ? "Победа" : "Поражение"}
-        </span>
-        {!cs && (
-          <>
-            <span>
-              {r.mode === "22" ? "All Pick" : "Режим " + r.mode}
-              {r.lane ? " · линия " + r.lane : ""}
+      <div className={"report-cover " + (cs ? "sand" : "blade")}>
+        <img
+          alt=""
+          src={
+            cs
+              ? /mirage|dust/i.test(r.title)
+                ? "./mirageArt.webp"
+                : "./player.webp"
+              : "./dotaArt.webp"
+          }
+        />
+        <a href={url(game) + "matches"}>← {cs ? "CS2" : "Dota 2"} / Матчи</a>
+        <h1 className="match-heading">
+          {r.title.replace(/^de_/, "")}{" "}
+          {m.Rounds != null && m.won != null && (
+            <span title="Счёт в учтённых раундах">
+              {m.won} : {m.Rounds - m.won}
             </span>
-            <select
-              aria-label="Моя роль"
-              value={r.role || "unknown"}
-              onChange={(e) =>
-                save("dota/role/" + r.id + "?role=" + e.target.value)
-              }
-            >
-              {roleOptions}
-            </select>
-          </>
-        )}
+          )}
+        </h1>
+        <div className="match-meta">
+          <span>{source}</span>
+          <span>
+            {r.time
+              ? new Date(r.time * 1000).toLocaleString("ru", {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                })
+              : "Дата неизвестна"}
+            {r.time_source === "manual" ? " · вручную" : ""}
+          </span>
+          {r.minutes && (
+            <span>
+              {cs ? "≈ " : ""}
+              {r.minutes} мин
+            </span>
+          )}
+          <span>
+            {r.win == null
+              ? "Исход неизвестен"
+              : r.win
+                ? "Победа"
+                : "Поражение"}
+          </span>
+          {!cs && (
+            <>
+              <span>
+                {r.mode === "22" ? "All Pick" : "Режим " + r.mode}
+                {r.lane ? " · линия " + r.lane : ""}
+              </span>
+              <select
+                aria-label="Моя роль"
+                value={r.role || "unknown"}
+                onChange={(e) =>
+                  save("dota/role/" + r.id + "?role=" + e.target.value)
+                }
+              >
+                {roleOptions}
+              </select>
+            </>
+          )}
+        </div>
       </div>
       {cs && ["unknown", "manual"].includes(r.time_source) && (
         <details className="date-edit">
@@ -403,7 +420,7 @@ export function Header({ game, s, reload, r }: Props & { r: Match }) {
           </div>
         ))}
       </div>
-      <ReviewPanel {...{ game, s, reload, r }} />
+      {!cs && r.gold && r.gold.length > 1 && <Economy gold={r.gold} />}
       {!!r.rounds?.length && (
         <div className="ribbon">
           <strong>Раунды</strong>
@@ -420,6 +437,7 @@ export function Header({ game, s, reload, r }: Props & { r: Match }) {
           ))}
         </div>
       )}
+      <ReviewPanel {...{ game, s, reload, r }} />
     </>
   );
 }
@@ -569,7 +587,9 @@ export function Sync({
   );
   if (
     !tasks.length ||
-    (!data.active && page !== "connections" && !tasks.some((t) => t.error))
+    (!data.active &&
+      !["overview", "connections"].includes(page) &&
+      !tasks.some((t) => t.error))
   )
     return null;
   return (
@@ -614,5 +634,50 @@ export function Sync({
         </div>
       ))}
     </details>
+  );
+}
+
+function Economy({ gold }: { gold: number[] }) {
+  const [minute, set] = useState(gold.length - 1);
+  const max = Math.max(1, ...gold);
+  const points = gold.map((v, i) => [
+    (i * 800) / (gold.length - 1),
+    168 - (150 * v) / max,
+  ]);
+  const shown = Math.min(minute, gold.length - 1);
+  return (
+    <section className="economy">
+      <h3>Золото по минутам</h3>
+      <b>
+        {shown} мин · {gold[shown].toLocaleString("ru")} золота
+      </b>
+      <svg role="img" aria-label="Динамика золота" viewBox="0 0 800 180">
+        <path stroke="var(--rule)" d="M0 18H800M0 68H800M0 118H800M0 168H800" />
+        <polygon
+          points={"0,168 " + points.join(" ") + " 800,168"}
+          fill="#ff752f24"
+        />
+        <polyline
+          stroke="#fa6922"
+          fill="none"
+          strokeWidth="4"
+          points={points.join(" ")}
+        />
+        <circle
+          cx={points[shown][0]}
+          cy={points[shown][1]}
+          r="7"
+          fill="var(--ink)"
+        />
+      </svg>
+      <input
+        aria-label="Минута матча"
+        type="range"
+        min={0}
+        max={gold.length - 1}
+        value={shown}
+        onChange={(e) => set(+e.target.value)}
+      />
+    </section>
   );
 }

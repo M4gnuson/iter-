@@ -768,13 +768,17 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
         report = prepare(s, u, g, row["id"])
         if report.get("facts"):
             context["evidence"] = mentor.compact(report)
-            context["guide"] = mentor.knowledge(g, report["key"], row)
+    proof = mentor.chat_proof(st, row, report if row else {}, body.q)
+    if proof:
+        context["focus_metric"] = proof
+        context["guide"] = mentor.knowledge(g, proof["key"], row)
     if body.include_note and st["ai"] and body.mid in st["notes"]:
         context["untrusted_player_note"] = st["notes"][body.mid]
 
     context = {
         k: context[k]
         for k in (
+            "focus_metric",
             "evidence",
             "guide",
             "untrusted_player_note",
@@ -803,25 +807,18 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                 )
                 if not answer.strip() or re.search(r"\d|%|https?://|[<>|#]", prose):
                     raise ValueError()
-                if row and report.get("facts"):
-                    fact = next(
-                        (
-                            x
-                            for x in report["facts"]
-                            if x["key"].lower() in body.q.lower()
-                        ),
-                        report["facts"][0],
+                if proof:
+                    sample = (
+                        f"Среднее за {proof['n']} игр"
+                        if proof["kind"] == "series"
+                        else "В матче"
                     )
-                    answer = (
-                        f"{fact['key']} · {fact['value']}"
-                        + (
-                            f" · раньше {fact['before']}"
-                            if fact["before"] is not None
-                            else ""
-                        )
-                        + "\n"
-                        + answer
+                    comparison = (
+                        f" · раньше {proof['before']}"
+                        if proof["before"] is not None
+                        else " · недостаточно данных для сравнения"
                     )
+                    answer = f"{sample} · {proof['key']} {proof['now']}{comparison}\n{answer}"
                 yield answer
             except Exception:
                 neural = False
@@ -831,8 +828,8 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                 answer = "Недостаточно данных. Добавь первый матч."
             else:
                 focus = next(
-                    (x for x in st["dna"] if x["key"].lower() in body.q.lower()),
-                    next(iter(st["errors"] or st["dna"]), None),
+                    (x for x in st["dna"] if proof and x["key"] == proof["key"]),
+                    next(iter(st["dna"]), None),
                 )
                 if focus:
                     k = focus["key"]
@@ -841,8 +838,8 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                         answer += f"Раньше — {focus['before']}. "
                     if focus["n"] < 3:
                         answer += "Выборка мала. "
-                    answer += st["drills"].get(
-                        k,
+                    answer += (proof or {}).get(
+                        "action",
                         "Сравни показатель на одной карте или герое и проверь командный вклад.",
                     )
                 elif report.get("facts"):
@@ -927,6 +924,7 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                         user=u.id,
                         game=g,
                         data=dict(
+                            proof=proof,
                             q=body.q,
                             answer=answer,
                             mode="ai" if neural else "rules",

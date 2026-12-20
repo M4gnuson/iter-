@@ -1,3 +1,6 @@
+import { Overview, MatchList } from "./Overview";
+import { Theme } from "./Theme";
+import { labels } from "./Crystal";
 import { Header, Prefs, ReviewPanel, Sync } from "./Core";
 import { Evolution, Stories } from "./History";
 import { Connections } from "./Connections";
@@ -23,7 +26,9 @@ import { api, date, type Game, type State, type Match } from "./api";
 import { Logo } from "./Hero";
 import { Switch } from "./Landing";
 import { Chart, DNA } from "./Charts";
-import { Coach, Import } from "./Tools";
+import { Import } from "./Tools";
+import { lazy, Suspense } from "react";
+const Coach = lazy(() => import("./Coach"));
 const pages = [
   "overview",
   "profile",
@@ -113,6 +118,17 @@ export default function Workspace({
     E("");
     L(15);
   }, [page, id]);
+  useEffect(() => {
+    const link = document.querySelector<HTMLElement>("aside [aria-current]");
+    if (
+      link &&
+      link.parentElement &&
+      link.parentElement.scrollWidth > link.parentElement.clientWidth
+    )
+      link.parentElement.scrollLeft =
+        link.offsetLeft -
+        (link.parentElement.clientWidth - link.offsetWidth) / 2;
+  }, [page, !!s]);
   if (!s)
     return (
       <div className="wrap stack">
@@ -193,23 +209,14 @@ export default function Workspace({
   const table = (
     <div>
       {!show.length && <p>Нет матчей по фильтру</p>}
-      {show
-        .slice()
-        .reverse()
-        .slice(0, overview ? 5 : limit)
-        .map((r) => (
-          <a className="match" key={r.id} href={url + "match/" + r.id}>
-            <b>{r.title}</b>
-            <span>{date(r.time)}</span>
-            <strong className={r.win ? "won" : ""}>
-              {r.win == null ? "—" : r.win ? "Победа" : "Поражение"}
-            </strong>
-            <span>
-              {r.metrics.K} / {r.metrics.D} / {r.metrics.A}
-            </span>
-            <ArrowUpRight size={18} />
-          </a>
-        ))}
+      <MatchList
+        game={game}
+        url={url}
+        rows={show
+          .slice()
+          .reverse()
+          .slice(0, overview ? 5 : limit)}
+      />
       {!overview && limit < show.length && (
         <button className="btn" onClick={() => L(limit + 15)}>
           Ещё матчи
@@ -241,10 +248,40 @@ export default function Workspace({
     });
   const training = (
     <div className={page === "training" ? "stack practice" : "stack"}>
+      {page === "training" && (
+        <div className="practice-hero">
+          <img src="./trainingArt.webp" alt="" />
+          <div>
+            <h2>
+              {labels[plan?.key || target] ||
+                plan?.key ||
+                target ||
+                "Первая цель"}
+            </h2>
+            <p>
+              {plan
+                ? "Выполнено матчей · " +
+                  plan.count +
+                  " из " +
+                  (plan.length ?? 5)
+                : "Выбери один показатель для следующей серии."}
+            </p>
+            {plan && (
+              <div className="steps">
+                {Array.from({ length: plan.length ?? 5 }, (_, i) => (
+                  <i key={i} className={i < plan.count ? "done" : ""} />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       <h3>
         {plan
           ? plan.key + " · " + plan.count + "/" + (plan.length ?? 5)
-          : "Тренировки"}
+          : page === "training"
+            ? "Показатель"
+            : "Тренировки"}
       </h3>
       {!plan && s.plans[0] && (
         <p>
@@ -255,7 +292,9 @@ export default function Workspace({
       {plan ? (
         <>
           <p>{plan.exercise}</p>
-          <progress max={plan.length ?? 5} value={plan.count} />
+          {page !== "training" && (
+            <progress max={plan.length ?? 5} value={plan.count} />
+          )}
           <div className="aim">
             {[
               ["База", plan.now],
@@ -361,9 +400,16 @@ export default function Workspace({
     </>
   );
   return (
-    <div className="workspace">
+    <div className={"workspace page-" + page}>
       <aside>
         <Logo />
+        <Switch
+          game={game}
+          set={(g) => {
+            location.hash = "#/app/" + g + "/" + (id ? "overview" : page);
+          }}
+        />
+
         <div>
           {icons.map((Icon, i) => (
             <a
@@ -383,22 +429,32 @@ export default function Workspace({
       </aside>
       <main>
         <div className="toolbar">
-          <Switch
-            game={game}
-            set={(g) => {
-              location.hash = "#/app/" + g + "/" + (id ? "overview" : page);
-            }}
-          />
+          {page !== "match" && (
+            <h1>
+              {overview
+                ? "Привет, " +
+                  (s.demo
+                    ? "пилот"
+                    : Array.from(s.account?.name || s.name)
+                        .slice(0, 22)
+                        .join("")) +
+                  "."
+                : titles[pages.indexOf(page)]}
+            </h1>
+          )}
+          <Theme />
           <span>{s.demo ? "Демо" : s.name}</span>
-          <a className="btn" href={url + "upload"}>
-            <Upload /> Импорт матчей
+          <a
+            aria-label="Импорт матчей"
+            className="btn upload-btn"
+            href={url + "upload"}
+          >
+            <Upload /> <em>Импорт матчей</em>
           </a>
         </div>
         {page === "match" && selected ? (
           <Header key={selected.id} {...props} r={selected} />
-        ) : (
-          <h1>{titles[pages.indexOf(page)]}</h1>
-        )}
+        ) : null}
         {!s.demo && <Sync game={game} page={page} reload={load} />}
         {page === "match" && !selected && (
           <p role="alert">
@@ -418,8 +474,9 @@ export default function Workspace({
           <Import game={game} s={s} reload={load} />
         ) : page === "settings" ? (
           <div className="stack">
+            <Theme full />
             <p>
-              {s.name} · Аналитика v{s.version}
+              {s.name} · ITER 1.1 · Аналитика v{s.version}
             </p>
             <a href={url + "connections"}>
               Игровой аккаунт · {s.account?.name || "Подключение"}{" "}
@@ -440,11 +497,20 @@ export default function Workspace({
           </div>
         ) : page === "coach" ? (
           <>
-            {current && <ReviewPanel {...props} key={current.id} r={current} />}
-            <Coach game={game} s={s} reload={load} mid={current?.id} />
+            <Suspense fallback={<div className="skeleton" />}>
+              <Coach
+                key={current?.id}
+                game={game}
+                s={s}
+                reload={load}
+                mid={current?.id}
+                choose={C}
+              />
+            </Suspense>
           </>
         ) : !rows.length ? (
           <div className="empty">
+            <img alt="" src="./symbol.webp" />
             <h3>Первая итерация</h3>
             <p>
               Привяжи Steam и выбери игру. После первого матча здесь появятся
@@ -461,22 +527,24 @@ export default function Workspace({
           <>
             {overview && (
               <>
+                <Overview s={s} game={game} url={url} />
+                <div className="list-heading">
+                  <h3>Последние матчи</h3>
+                  <a href={url + "matches"}>
+                    Все матчи <ArrowUpRight size={19} />
+                  </a>
+                </div>
+                {table}
                 {current && (
                   <ReviewPanel {...props} key={current.id} r={current} />
                 )}
-                <div className="feature">
-                  <div>{trends}</div>
-                  <div className="portrait">
-                    <img src="./player.webp" alt="" />
-                  </div>
-                </div>
-                <div className="split">
-                  <div>
-                    <h3>Последние матчи</h3>
-                    {table}
-                  </div>
-                  {training}
-                </div>
+                {s.dna.length > 0 && (
+                  <>
+                    <h3>Динамика игры</h3>
+                    {trends}
+                  </>
+                )}
+                {training}
               </>
             )}
             {page === "matches" && (
@@ -503,7 +571,7 @@ export default function Workspace({
             {page === "profile" && <Passport s={s} game={game} />}
             {page === "dna" && <DNA data={s.dna} />}
             {page === "errors" && (
-              <div className="stack">
+              <div className="stack findings">
                 {!s.errors.length && (
                   <p>
                     Повторяющихся отклонений не найдено. Для проверки нужно
@@ -512,31 +580,52 @@ export default function Workspace({
                 )}
                 {s.errors.map((x) => (
                   <article key={x.key}>
-                    <h3>
-                      {x.key} · {x.before} → {x.now}
-                    </h3>
-                    <p>
-                      {x.sign === 1 ? "Снижение" : "Рост"} медианы превысил
-                      порог {x.threshold}. {x.context || "Все карты или герои"}.
-                      Матчей — {2 * x.n}. Уверенность {x.confidence}. Карта,
-                      герой и роль могли измениться.
-                    </p>
-                    <p>{x.exercise}</p>
-                    {x.examples.map((mid) => (
-                      <a key={mid} href={url + "match/" + mid}>
-                        #{mid.slice(0, 8)} <ArrowUpRight size="1em" />{" "}
-                      </a>
-                    ))}
-                    <br />
-                    <button
-                      className="btn"
-                      onClick={() => {
-                        C(x.key);
-                        location.hash = url + "training";
-                      }}
-                    >
-                      К тренировке
-                    </button>
+                    <div className="finding-main">
+                      <small>{x.key} · медиана</small>
+                      <h3>{labels[x.key] || x.key}</h3>
+                      <strong>
+                        {x.before} → {x.now}
+                      </strong>
+                      <div className="finding-bars" aria-hidden="true">
+                        {[x.before, x.now].map((v, i) => (
+                          <i
+                            key={i}
+                            style={{
+                              width:
+                                (100 * (v ?? 0)) /
+                                  Math.max(x.before ?? 0, x.now, 0.001) +
+                                "%",
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <p>
+                        {x.sign === 1 ? "Снижение" : "Рост"} медианы превысил
+                        порог {x.threshold}.{" "}
+                        {x.context || "Все карты или герои"}. Матчей — {2 * x.n}
+                        . Уверенность {x.confidence}. Карта, герой и роль могли
+                        измениться.
+                      </p>
+                      <p>{x.exercise}</p>
+                      <div className="examples">
+                        {x.examples.map((mid) => (
+                          <a key={mid} href={url + "match/" + mid}>
+                            #{mid.slice(0, 8)} <ArrowUpRight size="1em" />{" "}
+                          </a>
+                        ))}
+                      </div>
+                      <button
+                        className="btn hot"
+                        onClick={() => {
+                          C(x.key);
+                          location.hash = url + "training";
+                        }}
+                      >
+                        К тренировке
+                      </button>
+                    </div>
                   </article>
                 ))}
               </div>
@@ -641,9 +730,11 @@ function Detail({
         {Object.entries(r.metrics).map(([k, v]) => (
           <div key={k}>
             {k}
-            <b>
-              {v == null ? "Недостаточно данных" : Math.round(v * 100) / 100}
-            </b>
+            {v == null ? (
+              <small>Недостаточно данных</small>
+            ) : (
+              <b>{Math.round(v * 100) / 100}</b>
+            )}
           </div>
         ))}
       </div>

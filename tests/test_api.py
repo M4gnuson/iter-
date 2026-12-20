@@ -288,6 +288,23 @@ class Tests(unittest.TestCase):
                 item["metrics"][a.guard] = 0
             self.assertIn("Изменить", a.progress(plan, rs)["status"])
 
+    def test_coach_snapshot(self):
+        self.c.post("/api/demo")
+        self.c.post("/api/cs2/plan", params={"key": "FD%"})
+        self.c.post("/api/cs2/coach", json={"q": "Что с первыми смертями?"})
+        state = self.c.get("/api/cs2/state").json()
+        proof = state["chat"][-1]["proof"]
+        self.assertEqual(proof["key"], "FD%")
+        self.assertEqual(proof["goal"]["count"], 0)
+        self.assertEqual(
+            proof["now"], next(x["now"] for x in state["dna"] if x["key"] == "FD%")
+        )
+        self.c.post("/api/cs2/next")
+        self.assertEqual(
+            self.c.get("/api/cs2/state").json()["chat"][-1]["proof"], proof
+        )
+        self.assertEqual(self.c.get("/api/dota/state").json()["chat"], [])
+
     def test_demo(self):
         self.c.post("/api/demo")
         self.c.post("/api/cs2/plan", params={"key": "FD%"})
