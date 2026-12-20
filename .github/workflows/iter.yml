@@ -31,6 +31,7 @@ jobs:
           npm run dev -- --port 3000 &
           for i in {1..30}; do curl -fsS http://localhost:3000/ && curl -fsS http://127.0.0.1:8100/openapi.json && break; sleep 1; done > /dev/null
           python tests/browser.py
+          python tests/conversation.py
       - name: Build standalone Pages landing
         run: |
           npm run build

@@ -52,7 +52,14 @@ export function Pages({ route }: { route: string }) {
         if (!r.ok || (await r.json()).status !== "ready") throw Error();
         if (!current) return;
         setStatus("online");
-        if (destination) location.replace(origin + "/#" + destination);
+        if (destination)
+          location.replace(
+            origin +
+              "/?theme=" +
+              document.documentElement.dataset.mode +
+              "#" +
+              destination,
+          );
       })
       .catch(() => {
         if (current) setStatus("offline");

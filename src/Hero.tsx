@@ -1,4 +1,5 @@
-import { ArrowDown, ArrowUpRight, Play, Menu, Sun, Moon } from "lucide-react";
+import { ArrowDown, ArrowUpRight, Play, Menu } from "lucide-react";
+import { Theme, useTheme } from "./Theme";
 import { useState } from "react";
 export function Logo() {
   return (
@@ -17,7 +18,7 @@ export function Logo() {
   );
 }
 export function Hero() {
-  const [light, setLight] = useState(localStorage.iterLight === "yes");
+  const light = useTheme() === "light";
   const [menu, toggle] = useState(false);
   return (
     <div className={light ? "cover" : "cover night"}>
@@ -32,16 +33,7 @@ export function Hero() {
             ))}
           </nav>
           <div className="login-actions">
-            <button
-              className="theme"
-              aria-label={light ? "Тёмный фон" : "Светлый фон"}
-              onClick={() => {
-                localStorage.iterLight = light ? "no" : "yes";
-                setLight(!light);
-              }}
-            >
-              {light ? <Moon /> : <Sun />}
-            </button>
+            <Theme />
             <a className="btn black" href="#/login">
               Войти <ArrowUpRight />
             </a>

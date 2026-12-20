@@ -25,73 +25,7 @@ export function Switch({ game, set }: { game: Game; set: (g: Game) => void }) {
     </div>
   );
 }
-export function Print({
-  values,
-  active = 0,
-  pick,
-}: {
-  values: number[];
-  active?: number;
-  pick: (i: number) => void;
-}) {
-  return (
-    <svg
-      className="print"
-      viewBox="0 0 300 300"
-      aria-label="Цифровой отпечаток"
-    >
-      {values.map((v, i) => {
-        const a = 360 / values.length;
-        return (
-          <g
-            key={i}
-            transform={"rotate(" + (a * i - 90) + " 150 150)"}
-            stroke={i === active ? "currentColor" : "var(--hot)"}
-            onClick={() => pick(i)}
-          >
-            <circle
-              cx="150"
-              cy="150"
-              r="128"
-              fill="none"
-              strokeWidth="17"
-              opacity=".14"
-              pathLength="360"
-              strokeDasharray={a - 3 + " 360"}
-            />
-            <circle
-              cx="150"
-              cy="150"
-              r="128"
-              fill="none"
-              strokeWidth="10"
-              pathLength="360"
-              strokeDasharray={(a - 3) * v + " 360"}
-            />
-          </g>
-        );
-      })}
-      <g
-        transform="rotate(32 150 150)"
-        stroke="var(--hot)"
-        strokeWidth="6"
-        fill="none"
-        strokeLinecap="round"
-      >
-        {Array.from({ length: 8 }, (_, i) => {
-          const r = 12 + i * 10;
-          return (
-            <path
-              key={i}
-              d={`M${150 - r - 6} ${170 - i * 5} Q${150 - r} 155 ${150 - r} 140 A${r} ${r} 0 0 1 ${150 + r} 140 Q${150 + r} ${210 - i * 3} ${125 + r} ${225 - i * i}`}
-            />
-          );
-        })}
-        <path d="M150 140Q150 185 128 210M85 164L83 170M105 186L102 193" />
-      </g>
-    </svg>
-  );
-}
+import { Print, magnitude } from "./Crystal";
 const steps = ["Анализ", "Тренировка", "Прогресс"];
 function Pad() {
   return (
@@ -313,15 +247,8 @@ export function Landing({ route }: { route: string }) {
             <div className="badge-main">
               <Print
                 active={axis}
-                values={dna.map((x) =>
-                  Math.min(
-                    1,
-                    Math.max(
-                      0.05,
-                      0.5 + (x.now - x.median) / (2 * Math.max(1, x.median)),
-                    ),
-                  ),
-                )}
+                keys={dna.map((x) => x.key)}
+                values={dna.map((x) => magnitude(x))}
                 pick={A}
               />
               <div>

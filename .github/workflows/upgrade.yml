@@ -2,8 +2,6 @@ name: Upgrade existing ITER
 on:
   pull_request:
   workflow_dispatch:
-  push:
-    branches: [refinement-1.1]
 permissions:
   contents: read
 jobs:
@@ -38,5 +36,10 @@ jobs:
           docker compose --env-file .env.home -f compose.home.yaml exec -T -w /app api python - after < tests/upgrade_fixture.py
           pwsh -File update.ps1
           test -s .iter-private/updates.log
+      - name: Check legacy data in the production browser build
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          python tests/upgrade_browser.py
       - if: failure()
         run: cd "$RUNNER_TEMP/home" && docker compose --env-file .env.home -f compose.home.yaml logs --tail 20

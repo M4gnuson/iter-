@@ -417,3 +417,75 @@ async def generate(report, g):
                 if i:
                     raise ProviderError("Не удалось проверить ответ модели")
                 await asyncio.sleep(0.8)
+
+
+def chat_proof(state, row, report, question):
+    """Freeze a small, server-only view of the evidence with each answer."""
+    if not row:
+        return None
+    q = question.casefold()
+    facts = report.get("facts", [])
+    axes = {a["key"]: a for a in state["dna"]}
+    keys = set(axes) | {f["key"] for f in facts}
+    requested = next(
+        (
+            k
+            for k in sorted(keys, key=len, reverse=True)
+            if re.search(
+                r"(?<!\w)" + re.escape(k.casefold().rstrip("%")) + r"(?!\w)", q
+            )
+        ),
+        "FD%" if "FD%" in keys and "перв" in q and "смерт" in q else None,
+    )
+    plan = next(
+        (
+            p
+            for p in state["plans"]
+            if not p.get("cancelled")
+            and (p["count"] >= p.get("length", 5)) == ("прошл" in q)
+        ),
+        None,
+    )
+    if "прошлую" in q and not plan:
+        return None
+    key = requested or (plan and "трен" in q and plan["key"]) or report.get("key")
+    if not requested and ("проблем" in q or "тренировку" in q) and state["errors"]:
+        key = state["errors"][0]["key"]
+    if not key:
+        return None
+    fact = next((f for f in facts if f["key"] == key), None)
+    axis = axes.get(key)
+    proof = dict(key=key)
+    if axis and "матч" not in q and row.get("time"):
+        proof.update(
+            kind="series", **{k: axis[k] for k in ("now", "before", "n", "sign")}
+        )
+    elif fact:
+        proof.update(
+            kind="match",
+            now=fact["value"],
+            before=fact["before"],
+            n=len(fact["points"]) - 1,
+            sign=fact["sign"],
+        )
+    else:
+        return None
+    if key == report.get("key"):
+        proof["action"] = report["action"]
+    elif key in state["drills"]:
+        proof["action"] = state["drills"][key]
+    if plan and plan["key"] == key:
+        proof["goal"] = dict(
+            target=plan["target"], count=plan["count"], length=plan.get("length", 5)
+        )
+    if "разбери" in q:
+        rounds = [
+            r
+            for r in row.get("rounds", [])
+            if isinstance(r.get("K"), int)
+            and r["K"] > 0
+            and isinstance(r.get("round"), int)
+        ]
+        if rounds:
+            proof["round"] = max(rounds, key=lambda x: x["K"])["round"]
+    return proof

@@ -1,7 +1,7 @@
 import { projectReplay } from "./projectReplay";
-import { useEffect, useRef, useState } from "react";
+import { useState, useEffect } from "react";
 import { Upload, ArrowUpRight } from "lucide-react";
-import { api, call, send, type State, type Game } from "./api";
+import { api, send, type State, type Game } from "./api";
 type Props = { game: Game; s: State; reload: () => Promise<void> };
 export function Import({ game, s, reload }: Props) {
   const [played, setPlayed] = useState(""),
@@ -212,120 +212,6 @@ export function Import({ game, s, reload }: Props) {
           История матчей <ArrowUpRight size="1em" />
         </a>
       )}
-    </div>
-  );
-}
-export function Coach({ s, game, reload, mid }: Props & { mid?: string }) {
-  const [share, setShare] = useState(false);
-  const [q, Q] = useState(""),
-    [reply, R] = useState(""),
-    [busy, B] = useState(false),
-    ctrl = useRef<AbortController | null>(null);
-  useEffect(() => () => ctrl.current?.abort(), []);
-  async function ask() {
-    const c = new AbortController();
-    ctrl.current = c;
-    B(true);
-    setShare(false);
-    R("");
-    try {
-      const res = await call(
-        game + "/coach",
-        { q, mid: mid || "", include_note: share },
-        c.signal,
-      );
-      const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        R((x) => x + value);
-      }
-      await reload();
-      Q("");
-    } catch (e) {
-      R(c.signal.aborted ? "Остановлено" : String(e));
-    } finally {
-      B(false);
-    }
-  }
-  return (
-    <div className="stack">
-      <p>
-        {s.ai
-          ? "Модель подключена. Вопрос, история и сводка отправляются провайдеру."
-          : "Алгоритмический режим · без нейросети. Укажи название метрики или получи основной вывод."}
-      </p>
-      {mid && <small>МАТЧ #{mid.slice(0, 10)}</small>}
-      <div className="prompts">
-        {[
-          "Разбери матч",
-          "Найди главную проблему",
-          "Объясни Player DNA",
-          "Сравни периоды",
-          "Подбери тренировку",
-          "Оцени прошлую программу",
-          "Что улучшилось?",
-        ].map((t) => (
-          <button key={t} onClick={() => Q(t)}>
-            {t}
-          </button>
-        ))}
-      </div>
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          ask();
-        }}
-      >
-        <textarea
-          required
-          maxLength={800}
-          value={q}
-          onChange={(e) => Q(e.target.value)}
-          placeholder={
-            game === "cs2" ? "Как изменился ADR?" : "Что с моим GPM?"
-          }
-        />
-        {s.ai && mid && s.notes[mid] && (
-          <label className="share">
-            <input
-              type="checkbox"
-              checked={share}
-              disabled={busy}
-              onChange={(e) => setShare(e.target.checked)}
-            />{" "}
-            Приложить запись из журнала к этому вопросу. Ответ сохранится в
-            чате.
-          </label>
-        )}
-        {busy ? (
-          <button
-            type="button"
-            className="btn"
-            onClick={() => ctrl.current?.abort()}
-          >
-            Остановить
-          </button>
-        ) : (
-          <button className="btn hot">
-            Отправить <ArrowUpRight size="1em" />
-          </button>
-        )}
-      </form>
-      {reply && reply !== s.chat.at(-1)?.answer && <p role="status">{reply}</p>}
-      {[...s.chat].reverse().map((c, i) => (
-        <div className="message" key={i}>
-          <b>{c.q}</b>{" "}
-          <small>{c.mode === "ai" ? "ИИ" : c.mode ? "По правилам" : ""}</small>
-          <p>{c.answer}</p>
-          {c.mid && (
-            <a href={"#/app/" + game + "/match/" + c.mid}>
-              Отчёт #{c.mid.slice(0, 10)} ↗
-            </a>
-          )}
-        </div>
-      ))}
     </div>
   );
 }

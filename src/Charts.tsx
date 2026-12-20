@@ -1,6 +1,6 @@
 import { ArrowUpRight } from "lucide-react";
 import { useState } from "react";
-import { Print } from "./Landing";
+import { Print, magnitude, labels, measure } from "./Crystal";
 import { date, type Match, type Axis } from "./api";
 export function Chart({
   rows,
@@ -106,62 +106,86 @@ export function DNA({ data }: { data: Axis[] }) {
   const [past, P] = useState(false);
   if (!d) return <p>Недостаточно данных</p>;
   return (
-    <>
-      <div className="switch">
-        <button aria-pressed={!past} onClick={() => P(false)}>
-          Сейчас
-        </button>
-        <button aria-pressed={past} onClick={() => P(true)}>
-          Раньше
-        </button>
-      </div>
-      <div className="finger">
+    <section className="dna-desk">
+      <div className="dna-stage">
+        <div className="switch">
+          <button aria-pressed={!past} onClick={() => P(false)}>
+            Сейчас
+          </button>
+          <button aria-pressed={past} onClick={() => P(true)}>
+            Раньше
+          </button>
+        </div>
         <Print
-          values={data.map((x) => {
-            const val = past ? x.before : x.now;
-            return val == null
-              ? 0
-              : Math.min(
-                  1,
-                  Math.max(
-                    0.05,
-                    0.5 +
-                      (x.sign * (val - x.median)) / (2 * Math.max(1, x.median)),
-                  ),
-                );
-          })}
+          values={data.map((x) => magnitude(x, past ? x.before : x.now))}
+          keys={data.map((x) => x.key)}
           active={a}
           pick={A}
         />
+        <small>
+          ITER / CORE　 ·　 {String(a + 1).padStart(2, "0")}　 /　 {d.key}
+        </small>
+      </div>
+      <div className="layers">
         <div>
-          {data.map((x, i) => (
-            <button
-              key={x.key}
-              className={"row " + (a === i ? "selected" : "")}
-              onClick={() => A(i)}
+          <span />
+          <span>Показатель</span>
+          <span>Было</span>
+          <span>Стало</span>
+          <span>Δ</span>
+        </div>
+        {data.map((x, i) => (
+          <button key={x.key} aria-pressed={a === i} onClick={() => A(i)}>
+            <small>{String(i + 1).padStart(2, "0")}</small>
+            <b>{x.key}</b>
+            <span>{measure(x.before)}</span>
+            <strong>{measure(x.now)}</strong>
+            <span
+              className={
+                x.before == null
+                  ? ""
+                  : (x.now - x.before) * x.sign >= 0
+                    ? "positive"
+                    : "negative"
+              }
             >
-              {x.key}
-              <b>{(past ? x.before : x.now) ?? "Недостаточно данных"}</b>
-            </button>
-          ))}
+              {x.before == null
+                ? "—"
+                : (x.now > x.before ? "+" : "") + measure(x.now - x.before)}
+            </span>
+          </button>
+        ))}
+        <div className="decode" aria-live="polite">
+          <h3>{labels[d.key] || d.key}</h3>
+          <p>
+            {d.before == null
+              ? "Пока нет предыдущей серии."
+              : d.now === d.before
+                ? "Среднее не изменилось."
+                : (d.now - d.before) * d.sign > 0
+                  ? "Результат улучшился."
+                  : "Результат снизился."}{" "}
+            {d.sign < 0 ? "Здесь меньше — лучше. " : ""}Среднее за {d.n} игр с
+            показателем {d.key}. Твоя медиана — {measure(d.median)}.
+          </p>
+          <details>
+            <summary>Как читать слои</summary>
+            <p>
+              Один слой — один показатель. Чем лучше значение относительно твоей
+              медианы, тем шире пластина. Оранжевый контур отмечает выбор.
+              Пунктир означает, что измерений нет. Цвет материала не влияет на
+              оценку.
+              {d.spread != null && <> Стандартное отклонение — {d.spread}.</>}
+              {!!d.quartiles.length && (
+                <>
+                  {" "}
+                  Центральные 50% — от {d.quartiles[0]} до {d.quartiles[2]}.
+                </>
+              )}
+            </p>
+          </details>
         </div>
       </div>
-      <h3>
-        {d.key} · {d.before ?? "—"} → {d.now}
-      </h3>
-      <p>
-        Период — {d.n} матчей с этим показателем. Половина дуги — твоя медиана (
-        {d.median}). Больше заполнение — лучше относительно неё. Пустая дуга
-        означает нехватку данных.
-        {d.spread != null && <> Стандартное отклонение — {d.spread}.</>}
-        {!!d.quartiles.length && (
-          <>
-            {" "}
-            Центральные 50% твоих значений — от {d.quartiles[0]} до{" "}
-            {d.quartiles[2]}.
-          </>
-        )}
-      </p>
-    </>
+    </section>
   );
 }

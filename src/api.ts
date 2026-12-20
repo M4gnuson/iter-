@@ -78,7 +78,23 @@ export type State = {
   drills: Record<string, string>;
   plans: Plan[];
   ai: boolean;
-  chat: { mode?: string; q: string; answer: string; mid?: string }[];
+  chat: {
+    proof?: {
+      key: string;
+      kind: "match" | "series";
+      now: number;
+      before: number | null;
+      sign: number;
+      n: number;
+      goal?: { target: number; count: number; length: number };
+      action?: string;
+      round?: number;
+    };
+    mode?: string;
+    q: string;
+    answer: string;
+    mid?: string;
+  }[];
 };
 export const base = (import.meta.env.VITE_API_URL || "") + "/api/";
 export const headers = (): Record<string, string> =>

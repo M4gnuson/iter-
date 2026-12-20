@@ -1,3 +1,5 @@
+import { Theme } from "./Theme";
+
 import { Pages } from "./Pages";
 import { SteamButton } from "./Connections";
 import "@fontsource-variable/manrope";
@@ -5,6 +7,7 @@ import "@fontsource-variable/golos-text";
 import "./style.css";
 import "./app.css";
 import "./connect.css";
+import "./refine.css";
 import { createRoot } from "react-dom/client";
 import { lazy, Suspense, useState, useEffect } from "react";
 import { Landing } from "./Landing";
@@ -47,6 +50,7 @@ function Auth({ mode }: { mode: string }) {
     <div className="signin">
       <div className="auth wrap">
         <Logo />
+        <Theme />
         <form
           onSubmit={(e) => {
             e.preventDefault();

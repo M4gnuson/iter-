@@ -769,12 +769,16 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
         if report.get("facts"):
             context["evidence"] = mentor.compact(report)
             context["guide"] = mentor.knowledge(g, report["key"], row)
+    proof = mentor.chat_proof(st, row, report if row else {}, body.q)
+    if proof:
+        context["focus_metric"] = proof
     if body.include_note and st["ai"] and body.mid in st["notes"]:
         context["untrusted_player_note"] = st["notes"][body.mid]
 
     context = {
         k: context[k]
         for k in (
+            "focus_metric",
             "evidence",
             "guide",
             "untrusted_player_note",
@@ -808,7 +812,7 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                         (
                             x
                             for x in report["facts"]
-                            if x["key"].lower() in body.q.lower()
+                            if proof and x["key"] == proof["key"]
                         ),
                         report["facts"][0],
                     )
@@ -831,8 +835,8 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                 answer = "Недостаточно данных. Добавь первый матч."
             else:
                 focus = next(
-                    (x for x in st["dna"] if x["key"].lower() in body.q.lower()),
-                    next(iter(st["errors"] or st["dna"]), None),
+                    (x for x in st["dna"] if proof and x["key"] == proof["key"]),
+                    next(iter(st["dna"]), None),
                 )
                 if focus:
                     k = focus["key"]
@@ -927,6 +931,7 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                         user=u.id,
                         game=g,
                         data=dict(
+                            proof=proof,
                             q=body.q,
                             answer=answer,
                             mode="ai" if neural else "rules",
