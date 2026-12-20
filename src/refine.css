@@ -19,7 +19,12 @@
   --rule: #403d42;
   --lav: #4b3b58;
 }
-[data-theme="dark"]:is(html):has(.workspace, .signin),
+[data-theme="dark"]:is(html):has(
+    .workspace,
+    .signin,
+    #root > .skeleton,
+    #root > .wrap.stack
+  ),
 [data-theme="dark"] .availability {
   color-scheme: dark;
   --paper: #17161a;
@@ -27,7 +32,7 @@
   --line: var(--rule);
 }
 [data-theme="dark"] #faq,
-[data-theme="dark"] footer {
+[data-theme="dark"] footer.wrap {
   background: #17161a;
   color: #fff8f1;
   --line: #555;
@@ -1770,4 +1775,18 @@ svg.print .pick:is(:hover, :focus-visible) rect {
   .workspace .studio {
     height: calc(100dvh - 255px);
   }
+}
+
+[data-theme="dark"] :is(#faq, footer.wrap) {
+  --ink: #fff8f1;
+  box-shadow: 0 0 0 100vmax #17161a;
+  clip-path: inset(0 -100vmax);
+}
+.workspace .metrics div small {
+  margin: 6px 0 0;
+  font-size: 15px;
+  color: var(--muted);
+}
+.workspace .metrics div {
+  border-color: var(--rule);
 }

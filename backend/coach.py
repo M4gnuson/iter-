@@ -449,6 +449,8 @@ def chat_proof(state, row, report, question):
     if "прошлую" in q and not plan:
         return None
     key = requested or (plan and "трен" in q and plan["key"]) or report.get("key")
+    if plan and "прошлую" in q:
+        key = plan["key"]
     if not requested and ("проблем" in q or "тренировку" in q) and state["errors"]:
         key = state["errors"][0]["key"]
     if not key:
@@ -470,18 +472,24 @@ def chat_proof(state, row, report, question):
         )
     else:
         return None
-    if key == report.get("key"):
+    if key == "ADR":
+        proof["action"] = (
+            "В следующем матче отметь раунды без урона. На повторе проверь, был ли контакт до выхода напарника. Сравни ADR на той же карте и проверь, не выросла ли доля первых смертей."
+        )
+    elif key == report.get("key"):
         proof["action"] = report["action"]
     elif key in state["drills"]:
         proof["action"] = state["drills"][key]
     if plan and plan["key"] == key:
+        if "прошлую" not in q and plan.get("exercise"):
+            proof["action"] = plan["exercise"]
         proof["goal"] = dict(
             target=plan["target"], count=plan["count"], length=plan.get("length", 5)
         )
     if "разбери" in q:
         rounds = [
             r
-            for r in row.get("rounds", [])
+            for r in (row.get("rounds") or [])
             if isinstance(r.get("K"), int)
             and r["K"] > 0
             and isinstance(r.get("round"), int)

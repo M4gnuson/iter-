@@ -730,9 +730,11 @@ function Detail({
         {Object.entries(r.metrics).map(([k, v]) => (
           <div key={k}>
             {k}
-            <b>
-              {v == null ? "Недостаточно данных" : Math.round(v * 100) / 100}
-            </b>
+            {v == null ? (
+              <small>Недостаточно данных</small>
+            ) : (
+              <b>{Math.round(v * 100) / 100}</b>
+            )}
           </div>
         ))}
       </div>
