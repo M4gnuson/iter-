@@ -25,7 +25,7 @@ jobs:
           cd "$RUNNER_TEMP/home"
           git switch -c work 3ee4ef03c6da011cd37ba1e6940d6476fe8b71bb
           pwsh -File setup.ps1
-          docker compose --env-file .env.home -f compose.home.yaml exec -T api python - before < "$GITHUB_WORKSPACE/tests/upgrade_fixture.py"
+          docker compose --env-file .env.home -f compose.home.yaml exec -T -w /app api python - before < "$GITHUB_WORKSPACE/tests/upgrade_fixture.py"
           sha256sum .env.home .iter-private/{db_password,db_admin,steam_encryption_key} > "$RUNNER_TEMP/checks"
       - name: Bootstrap new updater without editing production scripts
         run: |
@@ -35,7 +35,7 @@ jobs:
           pwsh -File .git/upgrade.ps1
           sha256sum -c "$RUNNER_TEMP/checks"
           test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
-          docker compose --env-file .env.home -f compose.home.yaml exec -T api python - after < tests/upgrade_fixture.py
+          docker compose --env-file .env.home -f compose.home.yaml exec -T -w /app api python - after < tests/upgrade_fixture.py
           pwsh -File update.ps1
           test -s .iter-private/updates.log
       - if: failure()
