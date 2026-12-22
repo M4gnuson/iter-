@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from fastapi import HTTPException
 from .engine import games, comparable, VERSION, SUPPORT
 from .timeline import dated
+from .dialog import intent
 from .remote import model_settings, token_limit
 
 # topic, observable signals, required context, confounder, drill, control
@@ -451,14 +452,17 @@ def chat_proof(state, row, report, question, *, historical=False):
     key = requested or (plan and "трен" in q and plan["key"]) or report.get("key")
     if plan and "прошлую" in q:
         key = plan["key"]
-    if not requested and ("проблем" in q or "тренировку" in q) and state["errors"]:
+    topic = intent(q)
+    if not requested and topic == "exercise" and plan:
+        key = plan["key"]
+    elif not requested and topic in ("issue", "exercise") and state["errors"]:
         key = state["errors"][0]["key"]
     if not key:
         return None
     fact = next((f for f in facts if f["key"] == key), None)
     axis = axes.get(key)
     proof = dict(key=key)
-    if axis and not historical and "матч" not in q and row.get("time"):
+    if axis and not historical and topic != "match" and row.get("time"):
         proof.update(
             kind="series", **{k: axis[k] for k in ("now", "before", "n", "sign")}
         )
@@ -477,6 +481,8 @@ def chat_proof(state, row, report, question, *, historical=False):
         proof["action"] = (
             "В следующем матче отметь раунды без урона. На повторе проверь, был ли контакт до выхода напарника. Сравни ADR на той же карте и проверь, не выросла ли доля первых смертей."
         )
+    elif topic == "issue" and key in state["drills"]:
+        proof["action"] = state["drills"][key]
     elif key == report.get("key"):
         proof["action"] = report["action"]
     elif key in state["drills"]:

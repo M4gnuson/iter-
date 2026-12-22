@@ -20,6 +20,11 @@ def mad(xs):
     return median(abs(x - center) for x in xs)
 
 
+def short_game(row):
+    seconds = row.get("duration_seconds")
+    return seconds < 1500 if seconds is not None else row["minutes"] < 25
+
+
 def comparable(rows, key):
     last = rows[-1]
     ctx = dict(
@@ -27,7 +32,7 @@ def comparable(rows, key):
         mode=last.get("mode"),
         lane=last.get("lane") or None,
         role=last.get("role"),
-        short=(last["minutes"] < 25)
+        short=short_game(last)
         if last.get("minutes") and last.get("mode") != "CS2"
         else None,
     )
@@ -43,7 +48,7 @@ def matches_context(r, ctx):
         and (
             ctx.get("short") is None
             or r.get("minutes")
-            and (r["minutes"] < 25) == ctx["short"]
+            and short_game(r) == ctx["short"]
         )
         and r.get("complete") is not False
         and ("mode" not in ctx or (r["metrics"].get("Rounds", 8) or 0) >= 8)
@@ -316,15 +321,16 @@ def dota(r, hero, detail=None):
     for lo, hi, label in [(0, 10, "Early"), (10, 25, "Mid"), (25, len(lh) - 1, "Late")]:
         if hi > lo and len(lh) > hi and lh[hi] is not None and lh[lo] is not None:
             m[label + " LH/min"] = ratio(lh[hi] - lh[lo], hi - lo)
+    if m["D"] is not None:
+        m["D/10"] = ratio(m["D"], minutes, 10)
     if None not in [m["K"], m["D"], m["A"]]:
         m["KDA"] = ratio(m["K"] + m["A"], max(1, m["D"]))
-        m["D/10"] = ratio(m["D"], minutes, 10)
-        if detail:
-            m["KP%"] = ratio(
-                m["K"] + m["A"],
-                detail.get("radiant_score" if radiant else "dire_score"),
-                100,
-            )
+    if None not in [m["K"], m["A"]] and detail:
+        m["KP%"] = ratio(
+            m["K"] + m["A"],
+            detail.get("radiant_score" if radiant else "dire_score"),
+            100,
+        )
     for label, field in [
         ("LH", "last_hits"),
         ("Tower", "tower_damage"),
@@ -374,6 +380,7 @@ def dota(r, hero, detail=None):
         mode=str(r.get("game_mode", "")),
         win=radiant == r["radiant_win"] if r.get("radiant_win") is not None else None,
         metrics=m,
+        duration_seconds=r["duration"],
         minutes=round(minutes),
         lane=r.get("lane_role"),
         advanced=bool(detail and r.get("gold_t")),

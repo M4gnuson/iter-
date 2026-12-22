@@ -1,5 +1,8 @@
 from functools import lru_cache
-import asyncio, json, re
+import asyncio, json
+from threading import Lock
+import httpx
+from . import dialog
 import os, time, secrets, hashlib, shutil
 from typing import Literal
 from fastapi import FastAPI, Request, Depends, Response, HTTPException
@@ -48,6 +51,43 @@ app.add_middleware(
 
 
 limits = {}
+counter_lock = Lock()
+
+
+def exceeded(key, maximum):
+    minute = int(time.time() / 60)
+    with counter_lock:
+        if len(limits) >= 4096 and key not in limits:
+            for old in [k for k, v in limits.items() if v[0] != minute]:
+                limits.pop(old, None)
+            if len(limits) >= 4096:
+                return True
+        if limits.get(key, [0])[0] != minute:
+            limits[key] = [minute, 0]
+        limits[key][1] += 1
+        return limits[key][1] > maximum
+
+
+def expensive(req):
+    if req.method != "POST":
+        return None
+    path = req.url.path.rstrip("/")
+    if path == "/api/sync" or path.startswith("/api/sync/") and path.endswith("/retry"):
+        return "sync"
+    if path.endswith("/coach"):
+        return "coach"
+    if path in (
+        "/api/upload",
+        "/api/connect/import",
+        "/api/connect/token",
+        "/api/local",
+    ):
+        return path
+    if path in ("/api/dota/import", "/api/dota/detail", "/api/connections/cs2"):
+        return path
+    if "/review/" in path:
+        return "reviews"
+    return None
 
 
 @app.middleware("http")
@@ -114,7 +154,6 @@ async def guard(req: Request, call):
         and req.headers.get("origin") != origin
     ):
         return JSONResponse({}, 403)
-    minute = int(time.time() / 60)
     # Do not let arbitrary path segments create counters or bypass a bucket.
     bucket = "*"
     if path in {
@@ -143,29 +182,28 @@ async def guard(req: Request, call):
             if path.startswith(prefix):
                 bucket = prefix
                 break
-    key = (req.client.host if req.client else "", bucket)
-    if len(limits) >= 4096 and key not in limits:
-        for old in [k for k, v in limits.items() if v[0] != minute]:
-            limits.pop(old, None)
-        if len(limits) >= 4096:
-            return JSONResponse({"detail": "Слишком много запросов"}, 429)
-    if limits.get(key, [0])[0] != minute:
-        limits[key] = [minute, 0]
-    limits[key][1] += 1
-    if limits[key][1] > (
-        150
-        if key[1] == "*"
-        else 60
-        if key[1] == "reviews"
-        else 40
-        if path == "/api/connections/dota"
-        else 12
-    ):
+    bucket = expensive(req) or bucket
+    key = ("ip", req.client.host if req.client else "", bucket)
+    limit = {"*": 150, "reviews": 60, "/api/connections/dota": 40}.get(bucket, 12)
+    if exceeded(key, limit):
         return JSONResponse({"detail": "Слишком часто. Подожди минуту."}, 429)
+    return await call(req)
+
+
+@app.middleware("http")
+async def response_policy(req: Request, call):
+    # Apply the same defaults to early validation, CSRF and quota failures.
     res = await call(req)
+    if req.url.path.startswith("/api/"):
+        res.headers["Cache-Control"] = "no-store"
+    if res.status_code == 429:
+        res.headers.setdefault("Retry-After", "60")
+    res.headers.setdefault(
+        "Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"
+    )
     res.headers.update(
         {
-            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
             "X-Frame-Options": "DENY",
         }
@@ -208,6 +246,11 @@ def user(req: Request, s=Depends(session)):
     t = s.get(Token, digest(token(req)))
     if not t or t.expires < time.time():
         raise HTTPException(401, "Войди ещё раз")
+    category = expensive(req)
+    if category and exceeded(
+        ("owner", t.user, category), 60 if category == "reviews" else 12
+    ):
+        raise HTTPException(429, "Слишком часто. Подожди минуту.")
     return s.get(User, t.user)
 
 
@@ -416,7 +459,10 @@ def state(g: Game, u=Depends(user), s=Depends(session)):
         rows=rows,
         plans=[x.data for x in query(s, Plan, u, g).order_by(Plan.created.desc())],
         chat=[
-            x.data for x in query(s, Chat, u, g).order_by(Chat.created.desc()).limit(30)
+            x.data
+            for x in query(s, Chat, u, g)
+            .order_by(Chat.created.desc(), Chat.id.desc())
+            .limit(30)
         ][::-1],
         ai=remote.enabled() and not u.demo,
         **cached_report(
@@ -434,6 +480,7 @@ def state(g: Game, u=Depends(user), s=Depends(session)):
                             "lane",
                             "role",
                             "minutes",
+                            "duration_seconds",
                             "time",
                             "source",
                             "complete",
@@ -501,7 +548,7 @@ def details(mid: str, u=Depends(user), s=Depends(session)):
     detail = remote.detailed(query(s, Account, u, "dota").one().data["uid"], row.data)
     s.refresh(row, with_for_update=True)
     if detail.get("advanced") or not row.data.get("advanced"):
-        row.data = dict(row.data, **detail, detailed=True, analyzed_at=int(time.time()))
+        row.data = remote.merge_detail(row.data, detail)
     return update(s, u, "dota")
 
 
@@ -721,7 +768,7 @@ def review(g: Game, mid: str, retry: bool = False, u=Depends(user), s=Depends(se
 class Question(BaseModel):
     include_note: bool = False
     q: str = Field(min_length=1, max_length=800)
-    mid: str = ""
+    mid: str = Field(default="", max_length=128)
 
 
 @app.post("/api/{g}/coach")
@@ -781,6 +828,8 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
     proof = mentor.chat_proof(
         st, row, report if row else {}, body.q, historical=historical
     )
+    prefix = dialog.evidence(g, body.q, rows, row, st, report if row else {}, proof)
+    context["task"] = dialog.intent(body.q)
     if proof:
         if proof["kind"] == "match":
             ids = {x["mid"] for x in proof["points"]}
@@ -797,169 +846,98 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
             ]
         context["focus_metric"] = proof
         context["guide"] = mentor.knowledge(g, proof["key"], row)
+    if context["task"] == "five":
+        context["matches"] = [
+            dict(
+                id=x["id"],
+                title=x["title"],
+                role=x.get("role"),
+                win=x.get("win"),
+                metrics={
+                    k: x["metrics"].get(k) for k in ["K", "D", "A", *games[g].keys]
+                },
+            )
+            for x in dated(rows)[-5:]
+        ]
+        for k in ("evidence", "history", "selected", "dna", "errors"):
+            context.pop(k, None)
     if body.include_note and st["ai"] and body.mid in st["notes"]:
         context["untrusted_player_note"] = st["notes"][body.mid]
 
     context = {
         k: context[k]
         for k in (
+            "game",
+            "task",
+            "matches",
             "focus_metric",
             "evidence",
             "guide",
             "untrusted_player_note",
-            "game",
             "selected",
             "plans",
             "history",
             "errors",
             "dna",
-            "matches",
         )
         if k in context
     }
 
     async def generate():
-        answer = ""
-        neural = st["ai"]
+        # Facts can reach the player immediately. Buffer the untrusted portion until
+        # the provider completes the stream and the output passes validation.
+        if prefix:
+            yield prefix
+        neural = False
+        failure = ""
         if st["ai"]:
             try:
+                output = ""
                 async for part in remote.provider(context, body.q):
-                    answer += part
-                    if len(answer) > 1400:
+                    output += part
+                    if len(output) > 800:
                         raise ValueError()
-                prose = re.sub(
-                    r"\b(CS2|Dota 2|D/10|Wards/10)\b|(?<=[A-Z])%", "", answer
+                advice = dialog.validate(output)
+                neural = True
+            except HTTPException as exc:
+                failure = (
+                    "Лимит модели. Повтори позже."
+                    if exc.status_code == 429
+                    else "Провайдер отклонил запрос."
                 )
-                if not answer.strip() or re.search(r"\d|%|https?://|[<>|#]", prose):
-                    raise ValueError()
-                if proof:
-                    sample = (
-                        f"Среднее за {proof['n']} игр"
-                        if proof["kind"] == "series"
-                        else "В матче"
-                    )
-                    comparison = (
-                        f" · раньше {proof['before']}"
-                        if proof["before"] is not None
-                        else " · недостаточно данных для сравнения"
-                    )
-                    answer = f"{sample} · {proof['key']} {proof['now']}{comparison}\n{answer}"
-                yield answer
+            except httpx.TimeoutException:
+                failure = "Время ожидания модели истекло."
+            except httpx.HTTPStatusError as exc:
+                failure = (
+                    "Провайдер отклонил доступ."
+                    if exc.response.status_code in (401, 403)
+                    else "Ошибка сервиса модели."
+                )
+            except httpx.HTTPError:
+                failure = "Модель недоступна."
+            except (ValueError, KeyError, TypeError, IndexError):
+                failure = "Не удалось проверить ответ модели."
             except Exception:
-                neural = False
-                answer = ""
+                failure = "Не удалось получить ответ."
         if not neural:
+            advice = (proof or {}).get("action") or (
+                report.get("action") if row else None
+            )
             if not row:
-                answer = "Недостаточно данных. Добавь первый матч."
-            else:
-                focus = next(
-                    (x for x in st["dna"] if proof and x["key"] == proof["key"]),
-                    next(iter(st["dna"]), None),
-                )
-                if focus:
-                    k = focus["key"]
-                    answer = f"{row['title']} · #{row['id'][:10]} · {k} = {row['metrics'].get(k) if row['metrics'].get(k) is not None else 'нет данных'}. Среднее за {focus['n']} матчей — {focus['now']}. "
-                    if focus["before"] is not None:
-                        answer += f"Раньше — {focus['before']}. "
-                    if focus["n"] < 3:
-                        answer += "Выборка мала. "
-                    answer += (proof or {}).get(
-                        "action",
-                        "Сравни показатель на одной карте или герое и проверь командный вклад.",
-                    )
-                elif report.get("facts"):
-                    answer = report["summary"] + " " + report["action"]
-                else:
-                    answer = "Недостаточно данных"
-            q = body.q.lower()
-            if (
-                row
-                and report.get("facts")
-                and (
-                    "улучшить" in q
-                    or "над чем" in q
-                    or ("тренировку" in q and not st["errors"])
-                    or not row.get("time")
-                )
-            ):
-                answer = report["summary"] + " " + report["action"]
-                if not row.get("time"):
-                    answer += (
-                        " Укажи дату игры в отчёте, чтобы учитывать матч в динамике."
-                    )
-            elif "проблем" in q or "тренировку" in q:
-                if st["errors"]:
-                    finding = st["errors"][0]
-                    answer = f"Главное отклонение — {finding['key']}. Медиана {finding['before']} → {finding['now']}. Порог {finding['threshold']}. {finding['exercise']}"
-                else:
-                    answer = "Нет подтверждённого повторяющегося отклонения. Нужно минимум шесть сопоставимых игр."
-            elif "прошлую" in q:
-                p = next(
-                    (x for x in st["plans"] if x["count"] >= x.get("length", 5)), None
-                )
-                answer = (
-                    f"{p['key']} · {p['now']} → {p['result']}. {p['status']}. Причинная связь с тренировкой не доказана."
-                    if p
-                    else "Пока нет завершённых тренировок."
-                )
-            elif "период" in q or "улучш" in q or "dna" in q:
-                axes = [
-                    x
-                    for x in st["dna"]
-                    if x["n"] >= 3
-                    and x["before"] is not None
-                    and ("улучш" not in q or (x["now"] - x["before"]) * x["sign"] > 0)
-                ]
-                answer = (
-                    "\n".join(
-                        f"{x['key']} · {x['before']} → {x['now']} (по {x['n']} игр)"
-                        for x in axes
-                    )
-                    or "Нет подходящих изменений или недостаточно данных."
-                )
-            elif row and "разбери" in q:
-                answer = (
-                    row["title"]
-                    + " · "
-                    + ", ".join(
-                        f"{k} {v}"
-                        for k, v in row["metrics"].items()
-                        if v is not None and k in games[g].keys
-                    )
-                )
-                if row.get("rounds"):
-                    best = max(
-                        row["rounds"],
-                        key=lambda r: (
-                            float(r.get("K", 0))
-                            if isinstance(r.get("K"), (int, float))
-                            else 0
-                        ),
-                    )
-                    answer += f". Максимум K — раунд {best.get('round', '—')} ({best.get('K', '—')})."
-            if proof and proof["kind"] == "match":
-                comparison = (
-                    f"Среднее за {proof['n']} предыдущих сопоставимых игр — {proof['before']}."
-                    if proof["before"] is not None
-                    else "Для сравнения нужно минимум три похожих матча с этим показателем."
-                )
-                answer = f"{row['title']} · #{row['id'][:10]} · {proof['key']} = {proof['now']}. {comparison}"
-                if proof.get("round"):
-                    answer += f" Максимум убийств — раунд {proof['round']}."
-                guide = context["guide"]
-                if guide:
-                    answer += "\n\n" + guide[0]["alternative"]
-                if proof.get("action"):
-                    answer += "\n\n" + proof["action"]
-            if st["ai"]:
-                answer = (
-                    "Не удалось проверить ответ модели · разбор по правилам. " + answer
-                )
-            yield answer
+                advice = "Недостаточно данных. Добавь первый матч."
+            if not advice:
+                advice = "Недостаточно данных для упражнения."
+            if failure:
+                advice = failure + " Разбор по правилам.\n\n" + advice
+        answer = prefix + advice
+        yield advice
         if answer:
             with Session.begin() as store:
                 store.add(
                     Chat(
+                        # Record.created is in whole seconds. Sort even fast consecutive
+                        # replies in completion order without changing existing rows.
+                        id=f"{time.time_ns():016x}{secrets.token_hex(8)}",
                         user=u.id,
                         game=g,
                         data=dict(
@@ -973,7 +951,9 @@ async def coach(g: Game, body: Question, u=Depends(user), s=Depends(session)):
                     )
                 )
 
-    return StreamingResponse(generate(), media_type="text/plain")
+    return StreamingResponse(
+        generate(), media_type="text/plain", headers={"X-Accel-Buffering": "no"}
+    )
 
 
 connections.install(app)

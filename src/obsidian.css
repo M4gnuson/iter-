@@ -1,4 +1,4 @@
-/* Final turn of the helix */
+/* The loop closes */
 .coach .wrap img {
   object-position: center;
   right: -1%;
@@ -39,11 +39,14 @@
   margin: 1.2em 0;
 }
 .again img {
-  width: 107%;
+  width: 97%;
   height: auto;
+  margin: 3% 0 7% auto;
+  filter: drop-shadow(0 1.8vw 1.5vw #73220030);
   transition: transform 0.65s ease;
 }
-.again:has(a:hover) img {
+.again:has(a:is(:hover, :focus-visible)) img,
+.again img:hover {
   transform: rotate(9deg) translateY(-2%);
 }
 .again .btn.hot {
@@ -282,7 +285,7 @@ footer.wrap b {
   .again img {
     width: 82%;
     display: block;
-    margin: -6% -3% -9% auto;
+    margin: 3% 0 7% auto;
   }
   footer.wrap {
     padding-block: 42px;
@@ -388,8 +391,17 @@ footer.wrap b {
   background: var(--surface);
 }
 .workspace .theme-desk img {
-  width: 32%;
-  margin: -8% -10% -8% 0;
+  width: min(32%, 215px);
+  margin: -1% 0;
+  filter: drop-shadow(0 10px 12px #10090044);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace .theme-desk img {
+    transition: transform 0.48s ease;
+  }
+  html[data-theme="light"] .workspace .theme-desk img {
+    transform: rotate(65deg);
+  }
 }
 .workspace .theme-desk h3 {
   margin-bottom: 20px;
@@ -479,9 +491,11 @@ footer.wrap b {
 }
 @media (max-width: 540px) {
   .workspace .theme-desk img {
-    display: none;
+    width: 104px;
+    margin: 0 0 10px;
   }
   .workspace .theme-desk {
+    flex-direction: column-reverse;
     justify-content: center;
     text-align: center;
   }
@@ -493,4 +507,38 @@ footer.wrap b {
 html[data-inactive] .skeleton::before,
 html[data-inactive] .studio .thinking img {
   animation-play-state: paused;
+}
+.studio .thinking {
+  flex-wrap: wrap;
+}
+.studio .thinking .prose {
+  width: 100%;
+  overflow-x: auto;
+}
+.studio .prose table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: right;
+  border-collapse: collapse;
+}
+.studio .prose :is(td, th):first-child {
+  text-align: left;
+}
+.studio .prose th {
+  color: var(--muted);
+  font-weight: 500;
+}
+.studio .prose tbody tr:last-child {
+  background: var(--surface);
+}
+@media (prefers-reduced-motion: reduce) {
+  .again img,
+  .chain .chain-art {
+    transition: none;
+  }
+  .again:has(a:is(:hover, :focus-visible)) img,
+  .again img:hover {
+    transform: none;
+  }
 }

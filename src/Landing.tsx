@@ -352,11 +352,11 @@ export function Landing({ route }: { route: string }) {
             </a>
           </div>
           <img
-            alt=""
-            src="./spiral.webp"
+            alt="Уроборос из хрома и янтарного акрила кусает свой хвост"
+            src="./ouroboros.webp"
             loading="lazy"
-            width="636"
-            height="627"
+            width="768"
+            height="819"
           />
         </div>
       </section>

@@ -120,7 +120,8 @@ export function Chart({
             Пропущено игр без {metric} · {recent.length - n}.{" "}
           </>
         )}
-        Среднее за {window.length} игр до выбранной включительно · {rolling}
+        Среднее по выбранную игру включительно · {rolling} · матчей{" "}
+        {window.length}
       </small>
     </div>
   );

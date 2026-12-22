@@ -1,4 +1,4 @@
-"""Single-origin production build for the private Cloud preview."""
+"""Single-origin production build for FastAPI."""
 
 from fastapi.staticfiles import StaticFiles
 from .main import app

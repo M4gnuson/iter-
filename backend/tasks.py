@@ -188,7 +188,7 @@ def work(job):
                 .one()
             )
             if detail.get("advanced") or not m.data.get("advanced"):
-                m.data = dict(m.data, **detail, detailed=True, analyzed_at=now())
+                m.data = remote.merge_detail(m.data, detail)
             t.status = "ready"
             t.data = dict(mid=data["id"])
             t.lease = None

@@ -506,10 +506,10 @@ export default function Workspace({
             <div className="stack user-settings">
               <div className="theme-desk">
                 <Theme full />
-                <img src="./spiral.webp" alt="" />
+                <img src="./dial.webp" alt="" />
               </div>
               <p>
-                {s.name} · ITER 1.2 · Obsidian · Аналитика v{s.version}
+                {s.name} · ITER 1.3 · Final Release · Аналитика v{s.version}
               </p>
               <a href={url + "connections"}>
                 Игровой аккаунт · {s.account?.name || "Подключение"}{" "}

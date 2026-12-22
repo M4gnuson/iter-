@@ -117,6 +117,8 @@ with sync_playwright() as pw:
     go("dota/overview")
     capture("dota-overview")
     p.goto(root + "#/signup")
+    p.wait_for_selector(".auth")
+    capture("signup")
     p.locator("[name=name]").fill("pilot_" + secrets.token_hex(2))
     p.locator("[name=password]").fill(secrets.token_hex(12))
     p.get_by_role("button", name="Создать аккаунт").click()

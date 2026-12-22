@@ -113,5 +113,5 @@ with Session.begin() as s:
             assert report["chat"][0]["answer"] == "legacy reply"
             assert list(report["notes"].values())[0]["focus"] == "saved"
         print(
-            "Verified 1.1 account, Steam, keys, session, both profiles, analytics, plans, notes, chats and queues"
+            "Verified 1.2 account, Steam, keys, session, both profiles, analytics, plans, notes, chats and queues"
         )
