@@ -15,24 +15,24 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Simulate an existing 1.1 Windows checkout on Linux containers
+      - name: Simulate an existing 1.2 Windows checkout on Linux containers
         run: |
           git clone --bare . "$RUNNER_TEMP/release.git"
           git --git-dir="$RUNNER_TEMP/release.git" update-ref refs/heads/main HEAD
           git clone -b main "$RUNNER_TEMP/release.git" "$RUNNER_TEMP/home"
           cd "$RUNNER_TEMP/home"
-          git switch -c work 309d34d799d9ca3e33e24a74ccdd343cede38cca
+          git switch -c work 0553bd577d8bab491bcdd1b6195170dc41831c95
           pwsh -File setup.ps1
           docker compose --env-file .env.home -f compose.home.yaml exec -T -w /app api python - before < "$GITHUB_WORKSPACE/tests/upgrade_fixture.py"
           sha256sum .env.home .iter-private/{db_password,db_admin,steam_encryption_key,steam_api_key,groq_api_key,gc_refresh_token} > "$RUNNER_TEMP/checks"
           docker volume ls --filter label=com.docker.compose.project=iter-home -q | sort > "$RUNNER_TEMP/volumes"
           test -s "$RUNNER_TEMP/volumes"
-      - name: Use the unmodified updater from the existing 1.1 installation
+      - name: Use the unmodified updater from the existing 1.2 installation
         run: |
           cd "$RUNNER_TEMP/home"
-          curl -fsS http://localhost:8100/api/version | grep -F '1.1.0'
-          pwsh -File update.ps1
           curl -fsS http://localhost:8100/api/version | grep -F '1.2.0'
+          pwsh -File update.ps1
+          curl -fsS http://localhost:8100/api/version | grep -F '1.3.0'
           docker volume ls --filter label=com.docker.compose.project=iter-home -q | sort | diff "$RUNNER_TEMP/volumes" -
           sha256sum -c "$RUNNER_TEMP/checks"
           test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"

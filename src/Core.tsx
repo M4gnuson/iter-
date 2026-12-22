@@ -352,11 +352,13 @@ export function Header({ game, s, reload, r }: Props & { r: Match }) {
               : "Дата неизвестна"}
             {r.time_source === "manual" ? " · вручную" : ""}
           </span>
-          {r.minutes && (
+          {r.duration_seconds != null ? (
             <span>
-              {cs ? "≈ " : ""}
-              {r.minutes} мин
+              {Math.floor(r.duration_seconds / 60)} мин{" "}
+              {r.duration_seconds % 60} с
             </span>
+          ) : (
+            !!r.minutes && <span>≈{r.minutes} мин</span>
           )}
           <span>
             {r.win == null

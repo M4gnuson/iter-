@@ -239,6 +239,254 @@ class Tests(unittest.TestCase):
         )
         self.assertEqual(self.c.get("/api/cs2/stories/other").status_code, 404)
 
+    def test_password_session_and_early_failures(self):
+        from backend.main import passwords, digest
+        from backend.db import Session, Token, User
+        from argon2 import extract_parameters, Type
+
+        raw = self.c.cookies["iter"]
+        with Session() as s:
+            t = s.get(Token, digest(raw))
+            self.assertIsNone(s.get(Token, raw))
+            encoded = s.get(User, t.user).password
+            params = extract_parameters(encoded)
+            self.assertEqual(params.type, Type.ID)
+            self.assertGreaterEqual(params.memory_cost, 65536)
+            self.assertGreaterEqual(params.time_cost, 3)
+            self.assertNotEqual(encoded, passwords.hash(self.credentials["password"]))
+            self.assertLessEqual(t.expires, int(time.time()) + 86400)
+            t.expires = int(time.time()) - 10
+            s.commit()
+        self.assertEqual(self.c.get("/api/dota/state").status_code, 401)
+        guest = TestClient(app)
+        r = guest.post(
+            "/api/login",
+            json=dict(self.credentials, password=secrets.token_urlsafe(16)),
+        )
+        self.assertEqual(r.status_code, 401)
+        self.assertEqual(
+            guest.post(
+                "/api/login", json=dict(self.credentials, name="<invalid>")
+            ).status_code,
+            422,
+        )
+        for r, code in [
+            (
+                guest.get(
+                    "/api/dota/state", headers={"Authorization": "Bearer invalid"}
+                ),
+                401,
+            ),
+            (
+                guest.post("/api/logout", headers={"Origin": "https://elsewhere.test"}),
+                403,
+            ),
+            (
+                guest.post(
+                    "/api/upload?ext=dem",
+                    headers={"Content-Length": str(521 * 1024**2)},
+                ),
+                413,
+            ),
+        ]:
+            self.assertEqual(r.status_code, code)
+            self.assertEqual(r.headers["cache-control"], "no-store")
+            self.assertEqual(r.headers["x-frame-options"], "DENY")
+            self.assertEqual(r.headers["referrer-policy"], "no-referrer")
+            self.assertNotIn(self.credentials["password"], r.text)
+
+    def test_cross_account_objects(self):
+        from backend.db import Session, Task, User
+        from backend.main import save
+
+        with Session.begin() as s:
+            u = s.query(User).filter_by(name=self.credentials["name"]).one()
+            for i in range(10):
+                save(s, u, "dota", demo("dota", i, int(time.time()) - 100 + i))
+            task = Task(
+                user=u.id,
+                game="dota",
+                kind="details",
+                ref="1009",
+                status="failed",
+                data={},
+            )
+            s.add(task)
+        note = dict(success="Test", challenge="", focus="", rating=4)
+        self.c.post("/api/dota/journal/1009", json=note).raise_for_status()
+        self.c.post("/api/dota/plan?key=D/10").raise_for_status()
+        self.c.post("/api/dota/coach", json={"q": "D/10"}).raise_for_status()
+        other = TestClient(app)
+        other.post(
+            "/api/signup",
+            json={"name": secrets.token_hex(7), "password": secrets.token_hex(12)},
+        ).raise_for_status()
+        for url, data in [
+            ("dota/journal/1009", note),
+            ("dota/coach", dict(q="Test", mid="1009")),
+            ("dota/review/1009", {}),
+            ("dota/role/1009?role=mid", {}),
+            ("dota/detail?mid=1009", {}),
+            ("sync/" + task.id + "/retry", {}),
+        ]:
+            self.assertEqual(other.post("/api/" + url, json=data).status_code, 404, url)
+        self.assertEqual(other.get("/api/dota/stories/1009").status_code, 404)
+        other.post("/api/dota/cancel-plan")
+        state = other.get("/api/dota/state").json()
+        self.assertFalse(any(state[k] for k in ("notes", "rows", "plans", "chat")))
+        self.assertFalse(
+            self.c.get("/api/dota/state").json()["plans"][0].get("cancelled")
+        )
+
+    def test_shared_quota_across_sessions(self):
+        other = TestClient(app, client=("192.0.2.1", 1001))
+        other.post("/api/login", json=self.credentials).raise_for_status()
+        for i in range(12):
+            self.assertEqual(self.c.post(f"/api/sync/{i}/retry").status_code, 404)
+        r = other.post("/api/sync")
+        self.assertEqual(r.status_code, 429)
+        self.assertTrue(r.headers["retry-after"].isdigit())
+        self.assertEqual(other.get("/api/sync").status_code, 200)
+        for _ in range(12):
+            other.post("/api/login", json={})
+        self.assertEqual(other.post("/api/login", json={}).status_code, 429)
+
+    def test_five_games_and_diagnostics(self):
+        self.c.post("/api/demo")
+        for q in [
+            "Сравни последние пять матчей",
+            "Найди мои основные ошибки",
+            "Оцени сильные и слабые стороны",
+            "Предложи персональную тренировку",
+            "Какие показатели мне улучшить и почему?",
+            "Разбери мой последний матч",
+        ]:
+            self.c.post("/api/dota/coach", json={"q": q}).raise_for_status()
+        state = self.c.get("/api/dota/state").json()
+        table, issue, balance, exercise, improve, review = state["chat"]
+        self.assertEqual(table["proof"]["kind"], "window")
+        self.assertEqual(
+            [p["mid"] for p in table["proof"]["points"]],
+            [str(i) for i in range(1005, 1010)],
+        )
+        self.assertIn("K/D/A", table["answer"])
+        self.assertIn("медиана", issue["answer"])
+        self.assertIn("Зона внимания", balance["answer"])
+        self.assertIn("Цель по D/10", exercise["answer"])
+        self.assertIn("600", improve["answer"])
+        self.assertIn("Роль", review["answer"])
+        self.assertEqual(review["proof"]["kind"], "match")
+
+    def test_sse_verification_and_limits(self):
+        import httpx
+        from backend import remote
+        from backend.dialog import validate
+
+        client = httpx.AsyncClient
+        for advice in [
+            "Ты умер почти в три раза чаще.",
+            "D/10 показывает отношение смертей к убийствам.",
+            "Делай 200 убийств.",
+            "<img>",
+            "[link](https://example.test)",
+        ]:
+            with self.assertRaises(ValueError):
+                validate(advice)
+
+        def response(req):
+            return httpx.Response(status, text=payload)
+
+        for status, payload, mode, phrase in [
+            (
+                200,
+                'data: {"choices":[{"delta":{"reasoning":"hidden"}}]}\n\ndata:{"choices":[{"delta":{"content":"Проверь обзор."}}]}\n\ndata: {"choices":[]}\n\ndata: [DONE]\n',
+                "ai",
+                "Проверь обзор.",
+            ),
+            (
+                200,
+                'data: {"choices":[{"finish_reason":"length","delta":{"content":"hidden"}}]}\n\ndata: [DONE]\n',
+                "rules",
+                "проверить",
+            ),
+            (429, "hidden", "rules", "Лимит модели"),
+            (401, "hidden", "rules", "отклонил доступ"),
+        ]:
+            with (
+                patch.dict(os.environ, {"GROQ_API_KEY": "fixture"}),
+                patch.object(
+                    remote.httpx,
+                    "AsyncClient",
+                    lambda **opts: client(
+                        **opts, transport=httpx.MockTransport(response)
+                    ),
+                ),
+            ):
+                res = self.c.post("/api/dota/coach", json={"q": "Тест"})
+            self.assertIn(phrase, res.text)
+            self.assertNotIn("hidden", res.text)
+            saved = self.c.get("/api/dota/state").json()["chat"][-1]
+            self.assertEqual((saved["mode"], saved["answer"]), (mode, res.text))
+
+    def test_independent_metrics_and_time_boundary(self):
+        from backend.engine import comparable
+
+        sample = dict(
+            match_id=1, start_time=1, player_slot=128, duration=1499, deaths=5
+        )
+        short = dota(sample, "Test")
+        self.assertEqual(short["metrics"]["D/10"], 2.0)
+        self.assertNotIn("KDA", short["metrics"])
+        del sample["deaths"]
+        full = dota(
+            dict(sample, kills=2, assists=3, duration=1500), "Test", dict(dire_score=20)
+        )
+        self.assertEqual(full["metrics"]["KP%"], 25)
+        self.assertNotIn("D/10", full["metrics"])
+        self.assertEqual(comparable([short, full], "D/10")[0], [full])
+
+    def test_partial_detail_preserves_history(self):
+        from backend.remote import merge_detail
+
+        original = dict(lane=2, win=False, role="support", metrics={"GPM": 410, "D": 5})
+        result = merge_detail(
+            original,
+            dict(lane=None, win=None, metrics={"GPM": None, "D": 4, "KP%": 20}),
+        )
+        self.assertEqual(
+            (result["role"], result["lane"], result["win"]), ("support", 2, False)
+        )
+        self.assertEqual(result["metrics"], {"GPM": 410, "D": 4, "KP%": 20})
+
+    def test_context_limit_and_future_exclusion(self):
+        contexts = []
+
+        async def provider(context, q):
+            contexts.append(context)
+            yield "Проверь обзор перед переходом на линию."
+
+        with patch(
+            "backend.remote.history",
+            return_value=("Fixture", [demo("dota", i, 100 + i) for i in range(10)]),
+        ):
+            self.c.post("/api/dota/import?uid=1").raise_for_status()
+        with (
+            patch("backend.remote.enabled", return_value=True),
+            patch("backend.remote.provider", provider),
+        ):
+            question = dict(mid="1007", q="Сравни последние 5 игр")
+            response = self.c.post("/api/dota/coach", json=question)
+            self.assertIn("Проверь обзор", response.text)
+            self.assertEqual(
+                [x["id"] for x in contexts[0]["matches"]],
+                [str(i) for i in range(1003, 1008)],
+            )
+            self.assertNotIn("history", contexts[0])
+            self.assertNotIn("1009", json.dumps(contexts[0]))
+            saved = self.c.get("/api/dota/state").json()["chat"][-1]
+            self.assertEqual(response.text, saved["answer"])
+            self.assertEqual(saved["mode"], "ai")
+
     def test_auth(self):
         self.c.post("/api/logout")
         self.assertEqual(self.c.get("/api/cs2/state").status_code, 401)

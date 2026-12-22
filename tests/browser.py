@@ -117,6 +117,17 @@ with sync_playwright() as pw:
         p.get_by_placeholder("Что с моим GPM?").fill("GPM")
         click("Отправить")
         expect(p.locator(".message p").first).to_contain_text("GPM")
+        click("Сравни последние пять матчей")
+        if not p.locator(".composer textarea").input_value():
+            raise AssertionError("prompt not copied")
+        click("Отправить")
+        expect(p.locator(".message tbody tr")).to_have_count(5)
+        p.reload()
+        expect(p.locator(".message tbody tr")).to_have_count(5)
+        p.locator(".proof-links summary").last.click()
+        expect(p.locator(".proof-links").last.locator("a")).to_have_count(5)
+        p.locator(".proof-links").last.locator("a").first.click()
+        p.wait_for_selector(".report-cover")
         check()
         p.close()
     for w in (1440, 390):

@@ -19,6 +19,7 @@ export type Match = {
   gold?: (number | null)[];
   advanced?: boolean;
   minutes?: number;
+  duration_seconds?: number;
   lane?: number;
 };
 export type Axis = {
@@ -82,7 +83,7 @@ export type State = {
   chat: {
     proof?: {
       key: string;
-      kind: "match" | "series";
+      kind: "match" | "series" | "window";
       now: number;
       before: number | null;
       sign: number;

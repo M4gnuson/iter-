@@ -133,7 +133,9 @@ export function Evolution({
           (!plan.lane || r.lane === plan.lane) &&
           (!("role" in plan) || (r.role ?? null) === (plan.role ?? null)) &&
           (plan.short == null ||
-            (r.minutes != null && r.minutes < 25 === plan.short)) &&
+            (r.duration_seconds != null
+              ? r.duration_seconds < 1500 === plan.short
+              : r.minutes != null && r.minutes < 25 === plan.short)) &&
           r.complete !== false &&
           r.metrics[plan.key] != null &&
           (r.metrics.Rounds ?? 8) >= 8,

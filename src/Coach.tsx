@@ -38,7 +38,11 @@ function Reply({
         <img src="./star.webp" alt="" />
         Тренер{" "}
         <small>
-          {item.mode === "ai" ? "ИИ" : item.mode ? "По правилам" : ""}
+          {item.mode === "ai"
+            ? "Совет ИИ · расчёт ITER"
+            : item.mode
+              ? "По правилам"
+              : ""}
         </small>
       </b>
       {p && <h2>{labels[p.key] || p.key}</h2>}
@@ -81,7 +85,7 @@ function Reply({
           {prose}
         </Markdown>
       </div>
-      {p && (
+      {p && p.kind !== "window" && (
         <div className="coach-proof">
           <div>
             <small>
@@ -136,7 +140,7 @@ function Reply({
           　Матчей на момент ответа {p.goal.count} из {p.goal.length}
         </p>
       )}
-      {instruction && !prose.includes(instruction) && (
+      {item.mode !== "ai" && instruction && !prose.includes(instruction) && (
         <p className="suggest">
           <b>Попробуй в игре. </b>
           {instruction}
@@ -242,6 +246,7 @@ export default function Coach({ s, game, mid, reload, choose }: Props) {
   const prompts = [
     "Разбери " + (row === s.rows.at(-1) ? "последний" : "этот") + " матч",
     s.dna.some((x) => x.key === metric) ? "Как изменился " + metric + "?" : "",
+    s.rows.length >= 5 ? "Сравни последние пять матчей" : "",
     s.errors.length ? "Найди главную проблему" : "Что улучшить?",
     s.dna.some((x) => x.before != null) ? "Сравни периоды" : "",
     Object.keys(s.drills).length ? "Подбери тренировку" : "",
@@ -295,7 +300,25 @@ export default function Coach({ s, game, mid, reload, choose }: Props) {
             <div className="question">{q}</div>
             <div role="status" className="thinking">
               <img src="./star.webp" alt="" />
-              {reply || "Сверяю с матчами…"}
+              <span>
+                {reply
+                  ? "Данные готовы. Проверяю рекомендацию…"
+                  : "Сверяю с матчами…"}
+              </span>
+              {reply && (
+                <div className="prose">
+                  <Markdown
+                    skipHtml
+                    remarkPlugins={[gfm]}
+                    components={{
+                      a: ({ children }) => <>{children}</>,
+                      img: () => null,
+                    }}
+                  >
+                    {reply}
+                  </Markdown>
+                </div>
+              )}
             </div>
           </div>
         )}
