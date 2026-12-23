@@ -506,7 +506,12 @@ export default function Workspace({
             <div className="stack user-settings">
               <div className="theme-desk">
                 <Theme full />
-                <img src="./dial.webp" alt="" />
+                <span className="dial" aria-hidden="true">
+                  <img src="./dial.webp" alt="" />
+                  <span className="dial-face">
+                    <img src="./dial.webp" alt="" />
+                  </span>
+                </span>
               </div>
               <p>
                 {s.name} · ITER 1.3 · Final Release · Аналитика v{s.version}

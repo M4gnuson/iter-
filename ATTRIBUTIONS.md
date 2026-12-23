@@ -37,3 +37,5 @@
 ## Final Release
 
 Уроборос, цепь и регулятор созданы для проекта через OpenAI ImageGen. [Концепции](docs/release/concepts.webp) и WebP-версии используются на условиях OpenAI для сгенерированного контента. Предыдущая спираль удалена из поставки. Новая цепь заменяет исходный рендер 660 × 352, её разрешение 1672 × 941. В [галерее](docs/release/README.md) представлены снимки локальной версии на синтетических данных.
+
+Иконки [Counter-Strike 2](https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/730/324b323045b09bace182f928f4104dfcd93cb7f3.ico) и [Dota 2](https://shared.fastly.steamstatic.com/community_assets/images/apps/570/27062de94099414e44f149f1f9dc8e8bed905341.ico) — Valve Corporation. В «Подключениях» используются оригинальные PNG 256 × 256 из значков клиента Steam для обозначения соответствующих игр. Права на изображения и товарные знаки принадлежат Valve. ITER не аффилирован с Valve.

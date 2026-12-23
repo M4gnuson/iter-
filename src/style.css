@@ -514,8 +514,13 @@ footer {
   gap: clamp(12px, 2.4vw, 48px);
 }
 .theme {
-  width: 42px;
-  height: 42px;
+  --theme-size: 42px;
+  width: var(--theme-size);
+  height: var(--theme-size);
+  aspect-ratio: 1;
+  flex: none;
+  border-radius: 50%;
+  padding: 0;
   display: grid;
   place-items: center;
   transition: transform 0.4s;
@@ -637,7 +642,7 @@ footer {
     margin-left: 12px;
   }
   .theme {
-    width: 30px;
+    --theme-size: 30px;
   }
   .night .intro p {
     font-weight: 430;
