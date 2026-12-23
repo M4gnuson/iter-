@@ -277,7 +277,7 @@ footer.wrap b {
   }
   .again .wrap {
     padding-top: 48px;
-    display: block;
+    display: flow-root;
   }
   .again h2 {
     font-size: 15vw;
@@ -390,17 +390,34 @@ footer.wrap b {
   border-radius: var(--radius);
   background: var(--surface);
 }
-.workspace .theme-desk img {
+.workspace .dial {
+  position: relative;
+  flex: none;
   width: min(32%, 215px);
   margin: -1% 0;
   filter: drop-shadow(0 10px 12px #10090044);
 }
+.dial img {
+  display: block;
+  width: 100%;
+}
+/* Fixed elliptical aperture on the dial.webp face, inside the chrome rim. */
+.dial-face {
+  position: absolute;
+  inset: 0;
+  clip-path: ellipse(37% 28.8% at 50% 30.1%);
+}
+.dial-face img {
+  transform-origin: 50% 30.1%;
+  /* Undo foreshortening, turn the disc, then project it back. */
+  transform: scaleY(0.773) rotate(var(--turn, 0deg)) scaleY(calc(1 / 0.773));
+}
+html[data-theme="light"] .dial-face {
+  --turn: -65deg;
+}
 @media (prefers-reduced-motion: no-preference) {
-  .workspace .theme-desk img {
-    transition: transform 0.48s ease;
-  }
-  html[data-theme="light"] .workspace .theme-desk img {
-    transform: rotate(65deg);
+  .dial-face img {
+    transition: transform 0.56s cubic-bezier(0.28, 0.02, 0.18, 1.06);
   }
 }
 .workspace .theme-desk h3 {
@@ -490,7 +507,7 @@ footer.wrap b {
   }
 }
 @media (max-width: 540px) {
-  .workspace .theme-desk img {
+  .workspace .dial {
     width: 104px;
     margin: 0 0 10px;
   }

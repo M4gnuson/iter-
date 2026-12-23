@@ -4,8 +4,6 @@ import {
   Link2,
   RefreshCw,
   ArrowUpRight,
-  Crosshair,
-  Diamond,
   ShieldCheck,
 } from "lucide-react";
 import { api, call, type Game } from "./api";
@@ -389,7 +387,11 @@ export function Connections({
         return (
           <details key={g} className="discipline">
             <summary>
-              <span className="tile">{cs ? <Crosshair /> : <Diamond />}</span>
+              <img
+                className="tile"
+                src={cs ? "./cs2.png" : "./dota2.png"}
+                alt=""
+              />
               <strong>{cs ? "Counter-Strike 2" : "Dota 2"}</strong>
               <span className={connected ? "active" : ""}>
                 {connected
